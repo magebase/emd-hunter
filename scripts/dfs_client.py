@@ -337,7 +337,7 @@ def _default_transport(
     url: str,
     body: str | None = None,
     headers: dict[str, str] | None = None,
-    timeout: float = 60,
+    timeout: float = 45,
 ) -> dict[str, Any]:
     req = urllib.request.Request(url, data=body.encode("utf-8") if body is not None else None, method=method)
     for key, value in (headers or {}).items():
@@ -521,6 +521,38 @@ class DataForSEOClient:
                 except RuntimeError:
                     continue
                 volumes.update(_volumes_from(chunk_data))
+        return volumes
+
+    def clickstream_volumes(
+        self,
+        keywords: list[str],
+        *,
+        location_code: int = 2840,
+        language_code: str = "en",
+    ) -> dict[str, float]:
+        """Clickstream-derived US search volume, the antidote to Google Ads buckets.
+
+        Google Ads groups close variants into one 201,000-volume bucket; the
+        clickstream panel reports the real query-level demand (183 for
+        "square footage converter" on 2026-12-01). Cost is ~$0.09 per keyword,
+        so callers must apply this to finalists only, never to a full Labs list.
+        """
+        clean = [k.strip() for k in dict.fromkeys(keywords) if k and k.strip()][:1000]
+        volumes: dict[str, float] = {}
+        for chunk in [clean[i : i + 1000] for i in range(0, len(clean), 1000)]:
+            if not chunk:
+                continue
+            data = self._post(
+                "/keywords_data/clickstream_data/dataforseo_search_volume/live",
+                [{"keywords": chunk, "location_code": location_code, "language_code": language_code}],
+            )
+            _raise_on_task_errors(data, "clickstream_volumes")
+            for task in data.get("tasks") or []:
+                for result in task.get("result") or []:
+                    for item in result.get("items") or []:
+                        keyword = str(item.get("keyword") or "").strip().lower()
+                        if keyword:
+                            volumes[keyword] = float(item.get("search_volume") or 0)
         return volumes
 
     def keyword_suggestions(

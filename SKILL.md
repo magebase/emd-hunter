@@ -33,6 +33,8 @@ description: >-
 | Registration price only | Year one is not the 36-month cost | `renewal_cost` from Cloudflare drives opex |
 | Available = clean | Expired casino PBNs keep a penalty | Wayback CDX spam check |
 | Keyword exists | `retail taxes calculator` is the `sales tax` bucket | Core noun must appear in 2 of the top 3; a phrase absent from all top-10 titles keeps the topic at 20% volume |
+| Google Ads volume is demand | Buckets merge synonyms: `square footage converter` shows 201,000 in Google Ads and **183** in clickstream | Clickstream finalist gate; no BUILD on Google Ads volume alone |
+| Calculators are the only EMD | At real volumes, a 72k-search checker still pays ~$7/mo on Adsterra | Archetype split: document exports, directory leads, comparison affiliate |
 
 ## Run it
 
@@ -42,6 +44,7 @@ python3 scripts/emd_hunter.py --debug-serp              # + raw top-10 evidence
 python3 scripts/emd_hunter.py --cheap-pass              # availability/pricing only
 python3 scripts/emd_hunter.py --probe --tag "dec-2026-core"   # label a $11 data probe
 python3 scripts/emd_hunter.py --lane b2b --probe        # buyer-intent seeds, $35 affiliate tier
+python3 scripts/emd_hunter.py --lane archetype --clickstream-top 10   # templates, directories, comparisons
 python3 scripts/emd_hunter.py --seeds "roof pitch calculator" --max-serp 5
 ```
 
@@ -62,13 +65,14 @@ Output: `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}`. The JSON carr
 | 2 | Local filter: 2–3 words, utility modifier last, no brand/stopword | free | ~75% rejected |
 | 3 | Exact-phrase volume batch | ~$0.075/1k | below-floor dropped |
 | 4 | Same-bucket dedupe (close variants) | free | one row per bucket |
-| 5 | Cloudflare Registrar check (batch) | free | registrable, standard tier, ≤ `--max-price` |
-| 6 | SERP top-10 for available only (advanced endpoint) | $0.002 each | — |
-| 7 | Authority: 3 bulk Backlinks calls for every organic root domain | ~$0.07 | 8+ giants = SKIP |
-| 8 | Wayback CDX spam check | free | spam = SKIP |
-| 9 | Core-noun/phrase check, SERP-overlap clustering, EV | free | BUILD/WATCH/PROBE/SKIP |
+| 5 | **Clickstream finalist check** (top `--clickstream-top`, default 12) | ~$0.09 each | real query demand; bucket mismatch = SKIP |
+| 6 | Cloudflare Registrar check (batch) | free | registrable, standard tier, ≤ `--max-price` |
+| 7 | SERP top-10 for available only (advanced endpoint) | $0.002 each | — |
+| 8 | Authority: 3 bulk Backlinks calls for every organic root domain | ~$0.07 | 8+ giants = SKIP |
+| 9 | Wayback CDX spam check | free | spam = SKIP |
+| 10 | Core-noun/phrase check, SERP-overlap clustering, EV | free | BUILD/WATCH/PROBE/SKIP |
 
-`--cheap-pass` stops after stage 5.
+`--cheap-pass` stops after stage 6. `--no-clickstream` is allowed only for a dry model run; an unchecked Google Ads bucket can never reach `BUILD`.
 
 ## Model (defaults, all overridable)
 
@@ -79,6 +83,13 @@ CTR   = 0.06 × (0.60 if AI Overview) × (0.70 if 3+ paid blocks)
 
 RPM   = 35   affiliate_b2b   CPC >= $8 AND buyer-intent token
       | 3    adsterra        everyone else (US banner/native band $2.50-3.50)
+
+archetype revenue (overrides RPM; no graduation):
+  document    $0.09/click   1% paid export x $9 (template, form, checklist, invoice)
+  directory   $0.60/click   2% quote form x $30, capped at 30 leads/mo ($900)
+  comparison  $0.75/click   1.5% affiliate x $50 (alternatives, vs, pricing)
+  lookup      $0.30/click   1.5% part affiliate x $20 (error codes, compatibility)
+  display     RPM path      calculator/converter/generator/formatter/checker
 
 graduation: once month >= 4 AND clicks >= 5,000, latch to
             10 Home & Garden / 6 general (Journey by Mediavine tier)
@@ -101,6 +112,8 @@ Clicks are used as a sessions proxy: a single-purpose tool page is usually one s
 Verify every threshold at application time; networks change terms.
 
 **Graduation has a volume floor.** At 6% CTR, 5,000 clicks needs ~83,000 monthly searches (139,000 with an AI Overview). A 20–60k state EMD never graduates and stays on $3 Adsterra, which is why those rows model negative. Target tools with >100k volume if the graduation ramp is the thesis.
+
+Archetype floors are lower where the monetization is per-action, not per-impression: directory accepts 300/mo, document/comparison/lookup 500/mo, display 300/mo plus the graduation-volume logic above. Detection is deterministic: a document artifact (`invoice`, `waiver`, `lease`, `nda`, `resume`, ...) or a document modifier (`template`, `form`, `checklist`) wins first; then `directory`/`contractors`/`near me`; then `alternatives`/`vs`/`pricing`; then `lookup`/`codes`/`errors`.
 
 `--probe` never turns a bad domain into a BUILD: it only labels a gate-passing domain with negative model EV as a calibration experiment. `--lane b2b` swaps the display seeds for buyer-intent seeds; `--lane mixed` combines them.
 

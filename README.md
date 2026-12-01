@@ -16,6 +16,7 @@ python3 scripts/emd_hunter.py --max-serp 8 --debug-serp --tag "dec-2026-core"
 python3 scripts/emd_hunter.py --cheap-pass
 python3 scripts/emd_hunter.py --probe
 python3 scripts/emd_hunter.py --lane b2b --probe
+python3 scripts/emd_hunter.py --lane archetype --clickstream-top 10
 python3 scripts/calibrate.py --csv actuals.csv
 ```
 
@@ -35,12 +36,21 @@ CTR   = 0.06 × (0.60 if AI Overview) × (0.70 if 3+ paid blocks)
 RPM   = 35 affiliate_b2b (CPC >= $8 AND buyer intent)
       | 3  adsterra      (US banner/native; topic does not change Adsterra's price)
 
+archetype revenue (overrides RPM; no graduation):
+  document    $0.09/click   1% paid export x $9
+  directory   $0.60/click   2% quote x $30, capped at 30 leads/mo ($900)
+  comparison  $0.75/click   1.5% affiliate x $50
+  lookup      $0.30/click   1.5% part affiliate x $20
+  display     RPM path
+
 graduation: once month >= 4 AND clicks >= 5,000, latch to
             10 Home & Garden / 6 general (Journey by Mediavine tier)
 
 ramp  = 1-3 mo 5% | 4-6 mo 30% | 7-12 mo 75% | 13-36 mo 100%
 EV    = (1 - 0.65) × (gross_36m - opex) - setup
 ```
+
+Google Ads volume is not demand. `square footage converter` shows 201,000 in Google Ads and **183** in DataForSEO's clickstream panel (2026-12-01); the 201k is a synonym bucket. The hunter therefore runs a clickstream finalist gate (~$0.09/keyword, top `--clickstream-top` with up to `--clickstream-checks` attempts) before Registrar and SERP spend. A candidate whose clickstream volume is below the floor is skipped with the Google Ads bucket recorded. `--no-clickstream` is for dry model runs only; no unchecked bucket can reach BUILD.
 
 Adsterra's auction is GEO/device/format/CPA driven, so there is no Home & Garden premium on Adsterra itself. The contextual upside arrives only after qualifying for a premium network: Journey by Mediavine (5,000 Tier-1 sessions, 4-month domain, GA4), Raptive (25,000 pageviews), Full Mediavine ($5,000/year revenue). Verify thresholds at application time. Graduation also has a volume floor: at 6% CTR, 5,000 clicks needs ~83,000 monthly searches (139,000 with an AI Overview); smaller EMDs stay on $3 Adsterra.
 

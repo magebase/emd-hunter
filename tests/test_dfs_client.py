@@ -84,3 +84,20 @@ def test_bulk_authority_endpoints_normalize_targets():
 
 def test_explicit_credentials_win():
     assert resolve_credentials("a@example.com", "secret") == ("a@example.com", "secret")
+
+
+def test_clickstream_volumes_reads_real_query_demand():
+    envelope = {
+        "status_code": 20000,
+        "tasks": [
+            {
+                "status_code": 20000,
+                "result": [
+                    {"items": [{"keyword": "Square Footage Converter", "search_volume": 183}]},
+                ],
+            }
+        ],
+    }
+    assert _client(envelope).clickstream_volumes(["square footage converter"]) == {
+        "square footage converter": 183.0
+    }

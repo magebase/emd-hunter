@@ -715,3 +715,63 @@ def test_affiliate_tier_does_not_model_graduation():
     )
     assert result["graduated_month"] is None
     assert result["rpm_usd"] == 35.0
+
+
+def test_clickstream_gate_drops_google_ads_bucket_volume():
+    fake_client = type(
+        "FakeClient",
+        (),
+        {"clickstream_volumes": lambda self, keywords, **kwargs: {
+            "square footage converter": 183.0,
+            "concrete calculator": 4_800.0,
+        }},
+    )()
+    bucket = make_candidate(keyword="square footage converter", volume=201_000)
+    real = make_candidate(keyword="concrete calculator", volume=9_900)
+    args = parse_args(["--clickstream-top", "2", "--min-volume", "300"])
+    kept = hunter.apply_clickstream(fake_client, [bucket, real], args)
+    assert kept == [real]
+    assert bucket.volume == 183
+    assert bucket.google_volume == 201_000
+    assert bucket.decision == "SKIP"
+    assert "Google Ads bucket" in bucket.reason
+    assert real.volume_source == "clickstream"
+
+
+def test_archetype_detection_uses_artifacts_and_modifiers():
+    assert hunter.archetype_for("invoice template") == "document"
+    assert hunter.archetype_for("bill of sale form") == "document"
+    assert hunter.archetype_for("contractors directory") == "directory"
+    assert hunter.archetype_for("crm alternatives") == "comparison"
+    assert hunter.archetype_for("hvac error codes") == "lookup"
+    assert hunter.archetype_for("json formatter") == "display"
+    assert hunter.archetype_for("qr code generator") == "display"
+
+
+def test_archetype_modifiers_and_lower_volume_floors_pass_qualifies():
+    assert qualifies("invoice template", volume=800, cpc=0.1, min_volume=300, min_cpc=0.2)[0]
+    assert qualifies("contractors directory", volume=400, cpc=0.1, min_volume=300, min_cpc=0.2)[0]
+    assert qualifies("crm alternatives", volume=900, cpc=1.0, min_volume=300, min_cpc=0.2)[0]
+    assert not qualifies("notion alternatives", volume=9000, cpc=1.0, min_volume=300, min_cpc=0.2)[0]
+
+
+def test_document_archetype_pays_per_export_not_rpm():
+    result = evaluate(
+        volume=20_000, cpc=1.0, aio=False, paid_count=0, answer_box=False, tld=".com",
+        domain_annual_usd=11.0, setup_cost_usd=371.0, base_ctr=0.06, p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS, keyword="invoice template", tier="document",
+        revenue_per_click=0.09,
+    )
+    assert result["monthly_revenue_usd"] == pytest.approx(108.0)
+    assert result["ev_usd"] > 0
+
+
+def test_directory_archetype_caps_monthly_lead_revenue():
+    result = evaluate(
+        volume=500_000, cpc=0.1, aio=False, paid_count=0, answer_box=False, tld=".com",
+        domain_annual_usd=11.0, setup_cost_usd=371.0, base_ctr=0.06, p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS, keyword="contractors directory", tier="directory",
+        revenue_per_click=0.60, monthly_cap=900.0,
+    )
+    assert result["monthly_revenue_usd"] == pytest.approx(900.0)
+    assert result["projection"][0]["revenue_usd"] == pytest.approx(900.0)

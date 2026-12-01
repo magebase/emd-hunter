@@ -85,6 +85,23 @@ DEFAULT_SEEDS = [
     "co2 calculator",
 ]
 
+ARCHETYPE_SEEDS = [
+    "invoice template",
+    "bill of sale form",
+    "lease agreement template",
+    "contractors directory",
+    "doulas directory",
+    "senior caregivers directory",
+    "adu builders directory",
+    "crm alternatives",
+    "accounting software pricing",
+    "hvac error codes",
+    "freight class lookup",
+    "shed plans template",
+    "water damage restoration contractors",
+    "stump removal calculator",
+]
+
 B2B_SEEDS = [
     "contractor payroll calculator",
     "agency rate calculator",
@@ -313,6 +330,25 @@ RPM_TIERS = {"affiliate_b2b": 35.0, "adsterra": 3.0}
 # Adsterra prices by GEO/device/format, not page topic. Contextual Home & Garden
 # RPMs only exist after graduating to a premium network (Journey by Mediavine).
 GRADUATION_RPM = {"home_garden": 10.0, "general": 6.0}
+ARCHETYPE_MODIFIERS = {
+    "document": {"template", "checklist", "form", "sample", "tracker", "spreadsheet", "printable"},
+    "directory": {"directory", "vendors", "contractors", "specialists"},
+    "comparison": {"alternatives", "vs", "pricing", "comparison", "tools"},
+    "lookup": {"lookup", "codes", "errors", "compatibility", "specs"},
+}
+DOCUMENT_ARTIFACTS = {
+    "invoice", "bill", "waiver", "contract", "resume", "letter", "nda", "lease",
+    "receipt", "estimate", "quote", "sow", "agreement", "proposal",
+}
+ARCHETYPE_REVENUE = {
+    "display": {"rpc": 0.0, "cap": 0.0},
+    "document": {"rpc": 0.09, "cap": 0.0},      # 1% paid export x $9
+    "directory": {"rpc": 0.60, "cap": 900.0},   # 2% quote form x $30, 30 leads/mo cap
+    "comparison": {"rpc": 0.75, "cap": 0.0},    # 1.5% affiliate x $50
+    "lookup": {"rpc": 0.30, "cap": 0.0},        # 1.5% part affiliate x $20
+}
+ARCHETYPE_MIN_VOLUME = {"display": 300, "document": 500, "directory": 300, "comparison": 500, "lookup": 500}
+ARCHETYPE_MAX_WORDS = {"display": 3, "document": 4, "directory": 4, "comparison": 3, "lookup": 3}
 GRADUATION_SESSIONS = 5000
 GRADUATION_MIN_MONTH = 4
 HOME_GARDEN_TOKENS = frozenset(
@@ -471,6 +507,8 @@ def project_months(
     graduation_rpm: float = 0.0,
     graduation_sessions: int = GRADUATION_SESSIONS,
     graduation_min_month: int = GRADUATION_MIN_MONTH,
+    revenue_per_click: float = 0.0,
+    monthly_cap: float = 0.0,
 ) -> list[dict[str, float]]:
     opex = domain_annual_usd / 12.0
     cumulative = -setup_cost_usd
@@ -488,7 +526,12 @@ def project_months(
         ):
             graduated = True
         month_rpm = graduation_rpm if graduated else rpm
-        revenue = clicks * month_rpm / 1000.0
+        if revenue_per_click:
+            revenue = clicks * revenue_per_click
+            if monthly_cap:
+                revenue = min(revenue, monthly_cap)
+        else:
+            revenue = clicks * month_rpm / 1000.0
         net = revenue - opex
         cumulative += net
         rows.append(
@@ -528,9 +571,12 @@ def evaluate(
     graduation_rpm: float = 0.0,
     graduation_sessions: int = GRADUATION_SESSIONS,
     graduation_min_month: int = GRADUATION_MIN_MONTH,
+    revenue_per_click: float = 0.0,
+    monthly_cap: float = 0.0,
 ) -> dict[str, Any]:
     tier = tier or monetization_for(cpc, keyword)
-    rpm = rpm_tiers[tier] * rpm_scale
+    rpm = rpm_tiers.get(tier, 0.0) * rpm_scale
+    revenue_per_click = revenue_per_click * rpm_scale
     ctr = ctr_for(
         base_ctr=base_ctr,
         aio=aio,
@@ -551,18 +597,24 @@ def evaluate(
         graduation_rpm=graduation_rpm * rpm_scale,
         graduation_sessions=graduation_sessions,
         graduation_min_month=graduation_min_month,
+        revenue_per_click=revenue_per_click,
+        monthly_cap=monthly_cap,
     )
     graduated_month = next((int(row["month"]) for row in rows if row["rpm_usd"] > rpm), None)
     gross = sum(row["revenue_usd"] for row in rows)
     opex = sum(row["opex_usd"] for row in rows)
     ev = (1.0 - p_fail) * (gross - opex) - setup_cost_usd
     breakeven = next((int(row["month"]) for row in rows if row["cumulative_net_usd"] >= 0), None)
+    first_month_revenue = volume * ctr * (revenue_per_click or rpm / 1000.0)
+    if monthly_cap:
+        first_month_revenue = min(first_month_revenue, monthly_cap)
     return {
         "monetization": tier,
-        "rpm_usd": round(rpm, 2),
+        "revenue_per_click": round(revenue_per_click, 4),
+        "rpm_usd": round(rpm if not revenue_per_click else revenue_per_click * 1000.0, 2),
         "ctr": round(ctr, 4),
         "monthly_clicks": round(volume * ctr, 1),
-        "monthly_revenue_usd": round(volume * ctr * rpm / 1000.0, 2),
+        "monthly_revenue_usd": round(first_month_revenue, 2),
         "gross_36m_usd": round(gross, 2),
         "ev_usd": round(ev, 2),
         "roi_multiple": round(ev / setup_cost_usd, 2) if setup_cost_usd > 0 else 0.0,
@@ -572,13 +624,28 @@ def evaluate(
     }
 
 
+def archetype_for(keyword: str) -> str:
+    words = set(keyword.split())
+    if words & DOCUMENT_ARTIFACTS or words & ARCHETYPE_MODIFIERS["document"]:
+        return "document"
+    if "near me" in keyword or words & ARCHETYPE_MODIFIERS["directory"]:
+        return "directory"
+    if words & ARCHETYPE_MODIFIERS["comparison"]:
+        return "comparison"
+    if words & ARCHETYPE_MODIFIERS["lookup"]:
+        return "lookup"
+    return "display"
+
+
 def qualifies(keyword: str, *, volume: float, cpc: float, min_volume: float, min_cpc: float) -> tuple[bool, str]:
     words = keyword.split()
-    if not 2 <= len(words) <= 3:
+    archetype = archetype_for(keyword)
+    if not 2 <= len(words) <= ARCHETYPE_MAX_WORDS[archetype]:
         return False, "not 2-3 words"
-    if words[-1] not in UTILITY_MODIFIERS:
+    modifiers = set(UTILITY_MODIFIERS) | set().union(*ARCHETYPE_MODIFIERS.values())
+    if words[-1] not in modifiers and not keyword.endswith("near me"):
         return False, "utility modifier must be the last word"
-    if any(word in UTILITY_MODIFIERS for word in words[:-1]):
+    if sum(1 for word in words[:-1] if word in UTILITY_MODIFIERS) > 0:
         return False, "utility modifier may only appear once, at the end"
     if any(word in STOPWORDS for word in words):
         return False, "stopword phrasing"
@@ -586,10 +653,15 @@ def qualifies(keyword: str, *, volume: float, cpc: float, min_volume: float, min
         return False, "brand/trademark token"
     if len(slugify(keyword)) > MAX_SLUG_LEN:
         return False, f"slug longer than {MAX_SLUG_LEN} chars"
-    if volume < min_volume:
-        return False, f"volume {volume:.0f} < {min_volume:.0f}"
-    if cpc < min_cpc:
-        return False, f"cpc {cpc:.2f} < {min_cpc:.2f}"
+    floor = max(min_volume, ARCHETYPE_MIN_VOLUME[archetype])
+    if volume < floor:
+        return False, f"volume {volume:.0f} < {floor:.0f}"
+    if archetype in ("document", "directory"):
+        cpc_floor = 0.0
+    else:
+        cpc_floor = max(min_cpc, 0.5 if archetype == "comparison" else min_cpc)
+    if cpc < cpc_floor:
+        return False, f"cpc {cpc:.2f} < {cpc_floor:.2f}"
     return True, ""
 
 
@@ -1052,6 +1124,8 @@ class Candidate:
     domain: str = ""
     tld: str = ""
     domain_status: str = "unchecked"
+    google_volume: float = 0.0
+    volume_source: str = ""
     domain_price_usd: float = 0.0
     domain_renewal_usd: float = 0.0
     price_source: str = ""
@@ -1083,6 +1157,7 @@ class Candidate:
     wayback_captures: int = 0
     wayback_spam: list[str] = field(default_factory=list)
     wayback_status: str = ""
+    archetype: str = "display"
     monetization: str = ""
     vertical: str = "general"
     graduation_rpm: float = 0.0
@@ -1117,9 +1192,13 @@ def score_candidate(
     setup_cost = args.build_hours * args.hourly_rate + candidate.domain_price_usd
     candidate.effective_volume = candidate.volume if candidate.phrase_exact else round(candidate.volume * 0.2, 1)
     tier = monetization_for(candidate.cpc, candidate.keyword)
+    candidate.archetype = archetype_for(candidate.keyword)
+    model = ARCHETYPE_REVENUE[candidate.archetype]
+    revenue_per_click = model["rpc"] if candidate.archetype != "display" else 0.0
+    monthly_cap = model["cap"] if candidate.archetype != "display" else 0.0
     candidate.vertical = vertical_for(candidate.keyword)
     graduation_rpm = 0.0
-    if tier == "adsterra":
+    if candidate.archetype == "display" and tier == "adsterra":
         graduation_rpm = (
             args.graduation_rpm
             if args.graduation_rpm is not None
@@ -1146,11 +1225,13 @@ def score_candidate(
         graduation_rpm=graduation_rpm,
         graduation_sessions=args.graduation_sessions,
         graduation_min_month=args.graduation_month,
+        revenue_per_click=revenue_per_click,
+        monthly_cap=monthly_cap,
     )
     base = evaluate(**common)
     low = evaluate(**common, ctr_scale=0.6, rpm_scale=0.6)
     high = evaluate(**common, ctr_scale=1.3, rpm_scale=1.4)
-    candidate.monetization = base["monetization"]
+    candidate.monetization = candidate.archetype if revenue_per_click else base["monetization"]
     candidate.graduation_rpm = graduation_rpm
     candidate.graduated_month = base["graduated_month"]
     candidate.rpm_usd = base["rpm_usd"]
@@ -1203,6 +1284,49 @@ def score_candidate(
     return candidate
 
 
+def apply_clickstream(
+    client: DataForSEOClient, candidates: list[Candidate], args: argparse.Namespace
+) -> list[Candidate]:
+    """Replace Google Ads buckets with clickstream volume for the finalists.
+
+    A bucket like 201,000 can be 183 real searches. The finalist gate runs before
+    Registrar/SERP spend; unchecked candidates never reach a BUILD.
+    """
+    if not args.clickstream_top:
+        for candidate in candidates:
+            candidate.volume_source = "google_ads"
+        return candidates
+    attempts = sorted(
+        candidates, key=lambda item: item.volume * max(item.cpc, 0.3), reverse=True
+    )[: max(args.clickstream_top, args.clickstream_checks)]
+    volumes = client.clickstream_volumes(
+        [candidate.keyword for candidate in attempts],
+        location_code=args.location_code,
+        language_code=args.language_code,
+    )
+    kept: list[Candidate] = []
+    for candidate in attempts:
+        if candidate not in candidates:
+            continue
+        real = volumes.get(candidate.keyword)
+        candidate.google_volume = candidate.volume
+        if real is None:
+            candidate.decision, candidate.reason = "SKIP", "no clickstream volume"
+            continue
+        candidate.volume = real
+        candidate.volume_source = "clickstream"
+        if real < args.min_volume:
+            candidate.decision = "SKIP"
+            candidate.reason = (
+                f"clickstream {real:.0f} < {args.min_volume:.0f}/mo "
+                f"(Google Ads bucket {candidate.google_volume:.0f})"
+            )
+            continue
+        if len(kept) < args.clickstream_top:
+            kept.append(candidate)
+    return kept
+
+
 # ---------------------------------------------------------------------- fetch
 
 
@@ -1219,9 +1343,38 @@ def load_calibration(path: str) -> dict[str, Any]:
 
 
 def fetch_rows(client: DataForSEOClient, seeds: list[str], args: argparse.Namespace) -> list[dict[str, Any]]:
-    rows = client.keyword_ideas(seeds, limit=args.limit, min_volume=args.min_volume, include_serp_info=False)
+    def ideas(seed_list: list[str]) -> list[dict[str, Any]]:
+        return client.keyword_ideas(
+            seed_list,
+            location_code=args.location_code,
+            language_name="english" if args.language_code == "en" else args.language_code,
+            limit=args.limit,
+            min_volume=args.min_volume,
+            include_serp_info=False,
+        )
+
+    if len(seeds) > 3:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        rows = []
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            futures = {pool.submit(ideas, [seed]): seed for seed in seeds}
+            for future in as_completed(futures):
+                seed = futures[future]
+                batch = future.result()
+                rows += batch
+                print(f"  {seed}: {len(batch)} rows", flush=True)
+    else:
+        rows = ideas(seeds)
     if args.exact:
-        rows += client.keyword_suggestions(seeds, limit=args.limit, min_volume=args.min_volume, include_serp_info=False)
+        rows += client.keyword_suggestions(
+            seeds,
+            location_code=args.location_code,
+            language_name="english" if args.language_code == "en" else args.language_code,
+            limit=args.limit,
+            min_volume=args.min_volume,
+            include_serp_info=False,
+        )
     return rows
 
 
@@ -1251,7 +1404,11 @@ def verify_exact_volumes(
 ) -> list[Candidate]:
     if not candidates:
         return []
-    volumes = client.keyword_search_volume_live([candidate.keyword for candidate in candidates])
+    volumes = client.keyword_search_volume_live(
+        [candidate.keyword for candidate in candidates],
+        location_code=args.location_code,
+        language_name="english" if args.language_code == "en" else args.language_code,
+    )
     verified: list[Candidate] = []
     for candidate in candidates:
         volume = volumes.get(candidate.keyword)
@@ -1283,7 +1440,9 @@ def attach_serp(client: DataForSEOClient, candidates: list[Candidate], args: arg
     else:
         results = {}
         for keyword in keywords:
-            entries = client.fetch_serp_live(keyword, depth=10, advanced=True)
+            entries = client.fetch_serp_live(
+                keyword, location_code=args.location_code, language_code=args.language_code, depth=10, advanced=True
+            )
             items: list[dict[str, Any]] = []
             for entry in entries:
                 items.extend(entry.get("items") or [])
@@ -1400,6 +1559,9 @@ def print_plan(seeds: list[str], args: argparse.Namespace) -> None:
         cost = estimate_serp_cost(min(args.max_domains, args.max_serp), serp_mode)
         print(f"SERP: <= {min(args.max_domains, args.max_serp)} live SERPs (~${cost:.3f})")
         print("Authority: 3 bulk Backlinks calls (~$0.07) | Wayback: free")
+        if args.clickstream_top:
+            checks = max(args.clickstream_top, args.clickstream_checks)
+            print(f"Clickstream finalist check: up to {checks} (~${checks * 0.09:.2f})")
     print(
         f"Model: base CTR {args.base_ctr or BASE_CTR:.0%}, p_fail {args.p_fail or P_FAIL:.0%}, "
         f"RPM tiers {RPM_TIERS}, graduation >= {args.graduation_sessions} clicks at month "
@@ -1471,7 +1633,7 @@ def write_outputs(candidates: list[Candidate], args: argparse.Namespace) -> tupl
         json.dumps(
             {
                 "generated_at": datetime.now(UTC).isoformat(),
-                "model": "domain-level v1.4",
+                "model": "domain-level v2.0",
                 "tag": args.tag,
                 "core_update": "December 2026 core update window",
                 "candidates": [asdict(candidate) for candidate in candidates],
@@ -1486,11 +1648,16 @@ def write_outputs(candidates: list[Candidate], args: argparse.Namespace) -> tupl
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Domain-level EV for exact-match utility domains.")
     parser.add_argument("--seeds", default="")
-    parser.add_argument("--lane", choices=("display", "b2b", "mixed"), default="display")
+    parser.add_argument("--lane", choices=("display", "b2b", "mixed", "archetype"), default="display")
     parser.add_argument("--tag", default="")
     parser.add_argument("--limit", type=int, default=500)
     parser.add_argument("--exact", action="store_true")
     parser.add_argument("--min-volume", type=float, default=300.0)
+    parser.add_argument("--location-code", type=int, default=2840)
+    parser.add_argument("--language-code", default="en")
+    parser.add_argument("--clickstream-top", type=int, default=12)
+    parser.add_argument("--clickstream-checks", type=int, default=24)
+    parser.add_argument("--no-clickstream", dest="clickstream_top", action="store_const", const=0)
     parser.add_argument("--min-cpc", type=float, default=0.2)
     parser.add_argument("--tlds", default=".com,.org,.io")
     parser.add_argument("--max-price", type=float, default=15.0)
@@ -1528,6 +1695,8 @@ def seeds_from(args: argparse.Namespace) -> list[str]:
         return [seed.strip() for seed in args.seeds.split(",") if seed.strip()]
     if args.lane == "b2b":
         return list(B2B_SEEDS)
+    if args.lane == "archetype":
+        return list(ARCHETYPE_SEEDS)
     if args.lane == "mixed":
         return list(DEFAULT_SEEDS) + list(B2B_SEEDS)
     return list(DEFAULT_SEEDS)
@@ -1566,6 +1735,12 @@ def main(argv: list[str] | None = None) -> int:
     if not candidates:
         return 1
 
+    candidates = apply_clickstream(client, candidates, args)
+    if not candidates:
+        print("Clickstream: no candidate survived the real-volume floor. Do not buy a domain.", flush=True)
+        write_outputs(candidates, args)
+        return 1
+    print(f"Clickstream: {len(candidates)} finalists above {args.min_volume:.0f}/mo", flush=True)
     candidates.sort(key=lambda candidate: candidate.volume * max(candidate.cpc, 0.3), reverse=True)
     tld_list = [t if t.startswith(".") else f".{t}" for t in args.tlds.split(",") if t.strip()]
     wanted = candidates[: args.max_domains]
@@ -1587,6 +1762,14 @@ def main(argv: list[str] | None = None) -> int:
         candidate.premium = found["premium"]
     candidates = [candidate for candidate in candidates[: args.max_domains] if candidate.domain_status == "available"]
     print(f"Registrar: {len(candidates)} available under ${args.max_price:.0f}", flush=True)
+    if not candidates:
+        print("Registrar outcomes for the finalists:", flush=True)
+        for candidate, found in zip(wanted, offers, strict=True):
+            print(
+                f"  {found['status']:<10} {candidate.keyword} -> {found['domain']} "
+                f"({found['reason'] or found['price_source']})",
+                flush=True,
+            )
 
     if args.cheap_pass:
         for candidate in candidates:
