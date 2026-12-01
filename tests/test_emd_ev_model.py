@@ -1029,3 +1029,9 @@ def test_pmd_ctr_penalty_lowers_ev():
     exact_scored = hunter.score_candidate(exact, args, base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
     pmd_scored = hunter.score_candidate(pmd, args, base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
     assert pmd_scored.ev_usd < exact_scored.ev_usd
+
+
+def test_trademarked_brand_template_is_rejected():
+    ok, reason = qualifies("avery label template", volume=23_198, cpc=1.08, min_volume=300, min_cpc=0.2)
+    assert not ok
+    assert reason == "brand/trademark token"
