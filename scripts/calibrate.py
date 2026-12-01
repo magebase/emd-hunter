@@ -5,7 +5,7 @@ Input CSV (GSC export joined with Adsterra/affiliate revenue):
     domain,impressions,clicks,revenue_usd,months_since_launch,monetization
 
 Output: ~/.seo_fleet/emd_hunter/calibration.json
-    {"base_ctr": 0.041, "p_fail": 0.5, "rpm_tiers": {"adsense_finance": 30.0},
+    {"base_ctr": 0.041, "p_fail": 0.5, "rpm_tiers": {"adsterra_generic": 2.8},
      "sample_size": 2, "measured_at": "..."}
 
 Only keys with enough evidence are written; the hunter keeps defaults for the rest.
@@ -28,15 +28,14 @@ MIN_RPM_CLICKS = 200
 def calibrate(rows: list[dict[str, Any]]) -> dict[str, Any]:
     impressions = sum(float(row.get("impressions") or 0) for row in rows)
     clicks = sum(float(row.get("clicks") or 0) for row in rows)
-    calibration: dict[str, Any] = {"sample_size": len(rows),
-                                   "measured_at": datetime.now(UTC).isoformat()}
+    calibration: dict[str, Any] = {"sample_size": len(rows), "measured_at": datetime.now(UTC).isoformat()}
     if impressions > 0 and clicks > 0:
         calibration["base_ctr"] = round(clicks / impressions, 4)
 
     mature = [
-        row for row in rows
-        if row.get("months_since_launch") is not None
-        and float(row["months_since_launch"]) >= MIN_MATURITY_MONTHS
+        row
+        for row in rows
+        if row.get("months_since_launch") is not None and float(row["months_since_launch"]) >= MIN_MATURITY_MONTHS
     ]
     if mature:
         failures = sum(1 for row in mature if float(row.get("clicks") or 0) < FAIL_CLICK_FLOOR)

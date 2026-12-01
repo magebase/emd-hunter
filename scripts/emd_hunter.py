@@ -60,6 +60,12 @@ DEFAULT_SEEDS = [
     "deck stair calculator",
     "paint coverage calculator",
     "tile calculator",
+    "flooring calculator",
+    "sod calculator",
+    "drywall calculator",
+    "carpet calculator",
+    "paver calculator",
+    "wallpaper calculator",
     "mulch calculator",
     "gravel calculator",
     "pallet stacking calculator",
@@ -282,10 +288,42 @@ DISTRIBUTION_PLAYBOOK = (
     "IndexNow ping on deploy (Bing/DDG index in days)",
     "embed iframe with attribution backlink",
     "encode inputs in the URL + copy-link result",
-    "editorial layer (formula, worked examples, 10-15 guides) before AdSense review",
+    "editorial layer (formula, worked examples, 5-10 guides) for ranking, not ad review",
 )
 
-RPM_TIERS = {"affiliate_b2b": 35.0, "adsense_finance": 12.0, "adsterra_tier1": 3.0}
+RPM_TIERS = {"affiliate_b2b": 35.0, "adsterra_home_garden": 5.0, "adsterra_generic": 2.5}
+HOME_GARDEN_TOKENS = frozenset(
+    {
+        "floor",
+        "flooring",
+        "tile",
+        "paint",
+        "sod",
+        "mulch",
+        "drywall",
+        "carpet",
+        "fence",
+        "deck",
+        "gravel",
+        "topsoil",
+        "paver",
+        "wallpaper",
+        "insulation",
+        "roof",
+        "roofing",
+        "garden",
+        "landscape",
+        "lawn",
+        "lumber",
+        "plywood",
+        "seed",
+        "fertilizer",
+        "irrigation",
+        "countertop",
+        "backsplash",
+        "sqft",
+    }
+)
 
 MAX_SLUG_LEN = 26
 BUYER_INTENT_TOKENS = frozenset(
@@ -308,7 +346,6 @@ BUYER_INTENT_TOKENS = frozenset(
         "profit",
     }
 )
-ADSENSE_LAG_MONTHS = 2  # review wall before the first impression pays
 GIANT_DR = 60.0  # DR >= 60 counts as a giant
 GIANT_RD = 5000.0
 BEATABLE_DR = 30.0
@@ -346,16 +383,25 @@ def cluster_key(keyword: str) -> str:
 
 
 def monetization_for(cpc: float, keyword: str = "") -> str:
-    """High CPC alone is not buyer intent: employees checking paychecks do not buy payroll SaaS."""
-    buyer_intent = bool(set(keyword.split()) & BUYER_INTENT_TOKENS)
-    if cpc >= 8.0 and buyer_intent:
+    """Adsterra only. High CPC is not buyer intent: employees checking paychecks do not buy SaaS."""
+    words = set(keyword.split())
+    if cpc >= 8.0 and words & BUYER_INTENT_TOKENS:
         return "affiliate_b2b"
-    if cpc >= 2.0:
-        return "adsense_finance"
-    return "adsterra_tier1"
+    if "square footage" in keyword or words & HOME_GARDEN_TOKENS:
+        return "adsterra_home_garden"
+    return "adsterra_generic"
 
 
-def ctr_for(*, base_ctr: float, aio: bool, paid_count: int, answer_box: bool, tld: str, scale: float = 1.0) -> float:
+def ctr_for(
+    *,
+    base_ctr: float,
+    aio: bool,
+    paid_count: int,
+    answer_box: bool,
+    tld: str,
+    scale: float = 1.0,
+    unit_converter: bool = False,
+) -> float:
     penalty = 1.0
     if aio:
         penalty *= AIO_CTR_FACTOR
@@ -363,6 +409,8 @@ def ctr_for(*, base_ctr: float, aio: bool, paid_count: int, answer_box: bool, tl
         penalty *= PAID_HEAVY_FACTOR
     if answer_box:
         penalty *= ANSWER_BOX_FACTOR
+    if unit_converter:
+        penalty *= 0.3
     if tld != ".com":
         penalty *= NON_COM_CTR_FACTOR
     return base_ctr * penalty * scale
@@ -426,10 +474,19 @@ def evaluate(
     keyword: str = "",
     tier: str | None = None,
     lag_months: int = 0,
+    unit_converter: bool = False,
 ) -> dict[str, Any]:
     tier = tier or monetization_for(cpc, keyword)
     rpm = rpm_tiers[tier] * rpm_scale
-    ctr = ctr_for(base_ctr=base_ctr, aio=aio, paid_count=paid_count, answer_box=answer_box, tld=tld, scale=ctr_scale)
+    ctr = ctr_for(
+        base_ctr=base_ctr,
+        aio=aio,
+        paid_count=paid_count,
+        answer_box=answer_box,
+        tld=tld,
+        scale=ctr_scale,
+        unit_converter=unit_converter,
+    )
     rows = project_months(
         volume=volume,
         ctr=ctr,
@@ -583,16 +640,21 @@ def _cloudflare_transport(url: str, body: str, headers: dict[str, str]) -> dict[
         return payload if isinstance(payload, dict) else {}
 
 
-def cloudflare_domain_check(
-    domains: list[str], *, transport: CloudflareTransport | None = None
-) -> dict[str, dict[str, Any]]:
-    """Cloudflare Registrar Check endpoint: real registrability, tier and price.
+@dataclass
+class CloudflareCheck:
+    rows: dict[str, dict[str, Any]] = field(default_factory=dict)
+    ok: bool = False
+    error: str = ""
 
-    POST /accounts/{account_id}/registrar/domain-check accepts 20 domains per
-    call. Registration is never called here.
+
+def cloudflare_domain_check(domains: list[str], *, transport: CloudflareTransport | None = None) -> CloudflareCheck:
+    """Cloudflare Registrar Check: registrability, tier, registration + renewal price.
+
+    POST /accounts/{account_id}/registrar/domain-check, 20 domains per call.
+    Registration is never called. A definitive `registrable: false` (including
+    `reason: domain_premium`) is final; only an API/auth failure may fall back
+    to RDAP.
     """
-    # A registrar-scoped token is preferred so the broad account token is never
-    # widened just for availability checks.
     creds = load_env_credentials_file()
     token = (
         os.environ.get("CLOUDFLARE_REGISTRAR_API_TOKEN")
@@ -607,7 +669,7 @@ def cloudflare_domain_check(
         or creds.get("CLOUDFLARE_ACCOUNT_ID", "")
     )
     if not token or not account:
-        return {}
+        return CloudflareCheck(error="no credentials")
     rows: dict[str, dict[str, Any]] = {}
     unique = [domain.lower() for domain in dict.fromkeys(domains) if domain]
     for chunk in [unique[i : i + 20] for i in range(0, len(unique), 20)]:
@@ -617,23 +679,28 @@ def cloudflare_domain_check(
                 json.dumps({"domains": chunk}),
                 {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
             )
-        except Exception:
-            return {}
+        except Exception as exc:
+            return CloudflareCheck(error=str(exc))
         if not data.get("success"):
-            return {}
+            return CloudflareCheck(error="api rejected")
         for row in (data.get("result") or {}).get("domains") or []:
             name = str(row.get("name") or "").lower()
             pricing = row.get("pricing") or {}
+            reason = str(row.get("reason") or "")
+            tier = str(row.get("tier") or "").lower()
             try:
                 price = float(str(pricing.get("registration_cost") or 0).replace("$", ""))
+                renewal = float(str(pricing.get("renewal_cost") or 0).replace("$", ""))
             except ValueError:
-                price = 0.0
+                price, renewal = 0.0, 0.0
             rows[name] = {
                 "available": bool(row.get("registrable")),
-                "premium": str(row.get("tier") or "").lower() == "premium",
+                "premium": tier == "premium" or reason == "domain_premium",
                 "price": price,
+                "renewal": renewal or price,
+                "reason": reason,
             }
-    return rows
+    return CloudflareCheck(rows=rows, ok=True)
 
 
 def find_domain(
@@ -641,21 +708,21 @@ def find_domain(
     tlds: list[str],
     *,
     max_price: float,
-    cf_rows: dict[str, dict[str, Any]] | None = None,
+    cf_check: CloudflareCheck | None = None,
     opener: Callable[..., Any] = urllib.request.urlopen,
     pause: float = 0.4,
 ) -> dict[str, Any]:
-    rows = cf_rows if cf_rows is not None else cloudflare_domain_check([f"{slug}{tld}" for tld in tlds])
+    check = cf_check or cloudflare_domain_check([f"{slug}{tld}" for tld in tlds])
     statuses: list[str] = []
     for tld in tlds:
         domain = f"{slug}{tld}"
-        checked = rows.get(domain)
+        checked = check.rows.get(domain) if check.ok else None
         if checked is not None:
             if checked["premium"]:
                 statuses.append("premium")
                 continue
             if not checked["available"]:
-                statuses.append("taken")
+                statuses.append("unsupported" if checked["reason"] == "extension_not_supported_via_api" else "taken")
                 continue
             if checked["price"] > max_price:
                 statuses.append("over_budget")
@@ -665,9 +732,17 @@ def find_domain(
                 "status": "available",
                 "tld": tld,
                 "price": checked["price"],
+                "renewal": checked["renewal"],
+                "reason": checked["reason"],
                 "price_source": "cloudflare",
                 "premium": False,
             }
+        if check.ok:
+            # The API answered and did not list this domain: do not second-guess
+            # it with RDAP.
+            statuses.append("unsupported")
+            continue
+        # RDAP is a fallback for auth/network failure only.
         status = rdap_status(domain, opener=opener)
         time.sleep(pause)
         if status == "available":
@@ -680,16 +755,23 @@ def find_domain(
                 "status": "available",
                 "tld": tld,
                 "price": price,
+                "renewal": price,
+                "reason": "",
                 "price_source": "estimate",
                 "premium": False,
             }
         statuses.append(status)
-    status = "premium" if "premium" in statuses else ("unknown" if "unknown" in statuses else "taken")
+    status = next(
+        (value for value in ("premium", "unsupported", "unknown") if value in statuses),
+        "taken",
+    )
     return {
         "domain": f"{slug}{tlds[0]}",
         "status": status,
         "tld": tlds[0],
         "price": 0.0,
+        "renewal": 0.0,
+        "reason": "",
         "price_source": "none",
         "premium": status == "premium",
     }
@@ -705,9 +787,9 @@ def assign_domains(
     pause: float = 0.4,
 ) -> list[dict[str, Any]]:
     wanted = [f"{candidate.slug}{tld}" for candidate in candidates for tld in tlds]
-    cf_rows = cloudflare_domain_check(wanted, transport=transport)
+    check = cloudflare_domain_check(wanted, transport=transport)
     return [
-        find_domain(candidate.slug, tlds, max_price=max_price, cf_rows=cf_rows, opener=opener, pause=pause)
+        find_domain(candidate.slug, tlds, max_price=max_price, cf_check=check, opener=opener, pause=pause)
         for candidate in candidates
     ]
 
@@ -773,6 +855,13 @@ def analyze_serp(items: list[dict[str, Any]], keyword: str) -> dict[str, Any]:
         "forum_count": sum(1 for domain in domains if any(forum in domain for forum in FORUM_DOMAINS)),
         "aio": any(str(item.get("type")) == "ai_overview" for item in items),
         "answer_box": any(str(item.get("type")) == "answer_box" for item in items),
+        "unit_converter": any(
+            str(item.get("type")) in ("unit_converter", "google_unit_converter") for item in items
+        ),
+        "item_types": {
+            kind: sum(1 for item in items if str(item.get("type")) == kind)
+            for kind in dict.fromkeys(str(item.get("type")) for item in items)
+        },
         "paid_count": sum(1 for item in items if str(item.get("type")) == "paid"),
         "organic_count": len(organic),
     }
@@ -811,6 +900,7 @@ def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, flo
         + 10.0 * (1.0 if analysis["forum_count"] else 0.0)
         + 10.0 * (0.0 if analysis["aio"] else 1.0)
         + 10.0 * (0.0 if analysis["answer_box"] else 1.0)
+        - 10.0 * (1.0 if analysis.get("unit_converter") else 0.0)
         - 10.0 * (1.0 if analysis["paid_count"] >= 3 else 0.0)
         + (10.0 if indie_count else 0.0)
         + (5.0 if analysis.get("stale_count", 0) >= 2 else 0.0)
@@ -903,6 +993,7 @@ class Candidate:
     tld: str = ""
     domain_status: str = "unchecked"
     domain_price_usd: float = 0.0
+    domain_renewal_usd: float = 0.0
     price_source: str = ""
     premium: bool = False
     serp_evidence: bool = False
@@ -917,6 +1008,8 @@ class Candidate:
     title_match_rate: float = 0.0
     aio: bool = False
     answer_box: bool = False
+    unit_converter: bool = False
+    item_types: dict[str, int] = field(default_factory=dict)
     paid_count: int = 0
     forum_count: int = 0
     core_present: bool = True
@@ -961,7 +1054,7 @@ def score_candidate(
     setup_cost = args.build_hours * args.hourly_rate + candidate.domain_price_usd
     candidate.effective_volume = candidate.volume if candidate.phrase_exact else round(candidate.volume * 0.2, 1)
     tier = monetization_for(candidate.cpc, candidate.keyword)
-    lag = 0 if args.adsense_approved or tier != "adsense_finance" else ADSENSE_LAG_MONTHS
+    lag = args.lag_months
     common = dict(
         volume=candidate.effective_volume or candidate.volume,
         cpc=candidate.cpc,
@@ -969,7 +1062,7 @@ def score_candidate(
         paid_count=candidate.paid_count,
         answer_box=candidate.answer_box,
         tld=candidate.tld,
-        domain_annual_usd=candidate.domain_price_usd,
+        domain_annual_usd=candidate.domain_renewal_usd or candidate.domain_price_usd,
         setup_cost_usd=setup_cost,
         base_ctr=base_ctr,
         p_fail=p_fail,
@@ -978,6 +1071,7 @@ def score_candidate(
         keyword=candidate.keyword,
         tier=tier,
         lag_months=lag,
+        unit_converter=candidate.unit_converter,
     )
     base = evaluate(**common)
     low = evaluate(**common, ctr_scale=0.6, rpm_scale=0.6)
@@ -1014,13 +1108,21 @@ def score_candidate(
         candidate.decision = "WATCH"
         candidate.reason = f"weak score {candidate.weak_score:.0f} < {args.min_weak_score}"
     elif candidate.ev_usd <= 0:
-        candidate.decision, candidate.reason = "SKIP", "negative EV at 65% failure"
+        if args.probe:
+            candidate.decision = "PROBE"
+            candidate.reason = f"calibration probe: model EV ${candidate.ev_usd:.0f}, data value not modeled"
+        else:
+            candidate.decision, candidate.reason = "SKIP", "negative EV at 65% failure"
     elif candidate.roi_multiple < args.min_roi:
-        candidate.decision = "SKIP"
-        candidate.reason = f"ROI {candidate.roi_multiple:.1f}x < {args.min_roi:.1f}x floor"
+        if args.probe:
+            candidate.decision = "PROBE"
+            candidate.reason = f"calibration probe: ROI {candidate.roi_multiple:.1f}x below floor"
+        else:
+            candidate.decision = "SKIP"
+            candidate.reason = f"ROI {candidate.roi_multiple:.1f}x < {args.min_roi:.1f}x floor"
     else:
         candidate.decision, candidate.reason = "BUILD", "beatable SERP, positive risk-adjusted EV"
-    if not candidate.phrase_exact and candidate.decision in ("BUILD", "WATCH"):
+    if not candidate.phrase_exact and candidate.decision in ("BUILD", "WATCH", "PROBE"):
         candidate.reason += " (phrase not in any top-10 title: volume x0.2)"
     return candidate
 
@@ -1124,6 +1226,8 @@ def attach_serp(client: DataForSEOClient, candidates: list[Candidate], args: arg
         candidate.title_match_rate = round(analysis["title_match_rate"], 3)
         candidate.aio = analysis["aio"]
         candidate.answer_box = analysis["answer_box"]
+        candidate.unit_converter = analysis["unit_converter"]
+        candidate.item_types = dict(analysis["item_types"])
         candidate.paid_count = analysis["paid_count"]
         candidate.forum_count = analysis["forum_count"]
         candidate.core_present = bool(analysis["core_present"])
@@ -1167,6 +1271,7 @@ def apply_authority(candidate: Candidate, authority: dict[str, dict[str, float]]
         "forum_count": candidate.forum_count,
         "aio": candidate.aio,
         "answer_box": candidate.answer_box,
+        "unit_converter": candidate.unit_converter,
         "paid_count": candidate.paid_count,
         "stale_count": candidate.stale_count,
         "bloated_count": candidate.bloated_count,
@@ -1190,7 +1295,8 @@ def print_debug(candidates: list[Candidate], authority: dict[str, dict[str, floa
         )
         print(
             f"  core='{candidate.core_noun}' present={candidate.core_present} "
-            f"stale={candidate.stale_count} bloated={candidate.bloated_count}"
+            f"stale={candidate.stale_count} bloated={candidate.bloated_count} "
+            f"types={candidate.item_types}"
         )
         for index, domain in enumerate(candidate.top_domain_list):
             row = authority.get(root_domain(domain), {})
@@ -1220,7 +1326,7 @@ def print_plan(seeds: list[str], args: argparse.Namespace) -> None:
         print("Authority: 3 bulk Backlinks calls (~$0.07) | Wayback: free")
     print(
         f"Model: base CTR {args.base_ctr or BASE_CTR:.0%}, p_fail {args.p_fail or P_FAIL:.0%}, "
-        f"RPM tiers {RPM_TIERS}, AdSense lag {0 if args.adsense_approved else ADSENSE_LAG_MONTHS} months"
+        f"RPM tiers {RPM_TIERS}, monetization lag {args.lag_months} months"
     )
 
 
@@ -1283,7 +1389,7 @@ def write_outputs(candidates: list[Candidate], args: argparse.Namespace) -> tupl
         json.dumps(
             {
                 "generated_at": datetime.now(UTC).isoformat(),
-                "model": "domain-level v1.1",
+                "model": "domain-level v1.3",
                 "candidates": [asdict(candidate) for candidate in candidates],
             },
             indent=2,
@@ -1307,7 +1413,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--serp-mode", choices=("live", "queue", "off"), default="live")
     parser.add_argument("--serp-wait", type=int, default=300)
     parser.add_argument("--cheap-pass", action="store_true")
-    parser.add_argument("--adsense-approved", action="store_true")
+    parser.add_argument("--lag-months", type=int, default=0)
+    parser.add_argument(
+        "--probe", action="store_true", help="label a calibration experiment PROBE instead of SKIP"
+    )
     parser.add_argument("--debug-serp", action="store_true")
     parser.add_argument("--horizon", type=int, default=36)
     parser.add_argument("--build-hours", type=float, default=6.0)
@@ -1315,7 +1424,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--base-ctr", type=float, default=None)
     parser.add_argument("--p-fail", type=float, default=None)
     parser.add_argument("--rpm-affiliate", type=float, default=None)
-    parser.add_argument("--rpm-adsense", type=float, default=None)
+    parser.add_argument("--rpm-home-garden", type=float, default=None)
     parser.add_argument("--rpm-adsterra", type=float, default=None)
     parser.add_argument("--min-weak-score", type=float, default=MIN_WEAK_SCORE)
     parser.add_argument("--min-roi", type=float, default=1.0)
@@ -1337,8 +1446,8 @@ def main(argv: list[str] | None = None) -> int:
     calibration = load_calibration(args.calibration)
     rpm_tiers = {**RPM_TIERS, **(calibration.get("rpm_tiers") or {})}
     rpm_tiers["affiliate_b2b"] = args.rpm_affiliate or rpm_tiers["affiliate_b2b"]
-    rpm_tiers["adsense_finance"] = args.rpm_adsense or rpm_tiers["adsense_finance"]
-    rpm_tiers["adsterra_tier1"] = args.rpm_adsterra or rpm_tiers["adsterra_tier1"]
+    rpm_tiers["adsterra_home_garden"] = args.rpm_home_garden or rpm_tiers["adsterra_home_garden"]
+    rpm_tiers["adsterra_generic"] = args.rpm_adsterra or rpm_tiers["adsterra_generic"]
     args.base_ctr = args.base_ctr if args.base_ctr is not None else float(calibration.get("base_ctr", BASE_CTR))
     args.p_fail = args.p_fail if args.p_fail is not None else float(calibration.get("p_fail", P_FAIL))
     seeds = seeds_from(args)
@@ -1376,13 +1485,13 @@ def main(argv: list[str] | None = None) -> int:
             and (os.environ.get("CLOUDFLARE_REGISTRAR_ACCOUNT_ID") or os.environ.get("CLOUDFLARE_ACCOUNT_ID"))
         )
         if cf_configured:
-            print("Cloudflare Registrar check refused (token lacks Registrar scope); prices are estimates.",
-                  flush=True)
+            print("Cloudflare Registrar check refused (token lacks Registrar scope); prices are estimates.", flush=True)
     for candidate, found in zip(wanted, offers, strict=True):
         candidate.domain = found["domain"]
         candidate.domain_status = found["status"]
         candidate.tld = found["tld"]
         candidate.domain_price_usd = found["price"]
+        candidate.domain_renewal_usd = found["renewal"]
         candidate.price_source = found["price_source"]
         candidate.premium = found["premium"]
     candidates = [candidate for candidate in candidates[: args.max_domains] if candidate.domain_status == "available"]
@@ -1434,7 +1543,7 @@ def main(argv: list[str] | None = None) -> int:
     skips = [candidate for candidate in candidates if candidate.decision == "SKIP" and candidate.reason][:5]
     for candidate in skips:
         print(f"  SKIP {candidate.keyword}: {candidate.reason}")
-    buildable = [candidate for candidate in candidates if candidate.decision == "BUILD"]
+    buildable = [candidate for candidate in candidates if candidate.decision in ("BUILD", "PROBE")]
     if buildable:
         print_projection(buildable[0], args)
         print("\nDistribution: " + " | ".join(DISTRIBUTION_PLAYBOOK))

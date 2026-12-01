@@ -9,6 +9,7 @@ import emd_hunter as hunter
 import pytest
 from emd_hunter import (
     Candidate,
+    CloudflareCheck,
     analyze_serp,
     apply_authority,
     apply_clusters,
@@ -79,10 +80,14 @@ def test_ctr_haircuts_stack_and_tld_penalty_applies():
 
 
 def test_monetization_tiers_follow_cpc_and_buyer_intent():
-    assert monetization_for(0.4) == "adsterra_tier1"
-    assert monetization_for(2.0) == "adsense_finance"
+    assert monetization_for(0.4, "json formatter") == "adsterra_generic"
+    assert monetization_for(2.0, "pdf converter") == "adsterra_generic"
+    # Home & Garden is the one vertical Adsterra pays more for; framing matters.
+    assert monetization_for(2.0, "sod calculator") == "adsterra_home_garden"
+    assert monetization_for(5.89, "square footage converter") == "adsterra_home_garden"
+    assert monetization_for(2.0, "square root calculator") == "adsterra_generic"
     # A consumer checking their paycheck is not a B2B buyer, whatever the CPC.
-    assert monetization_for(10.94, "tx paycheck calculator") == "adsense_finance"
+    assert monetization_for(10.94, "tx paycheck calculator") == "adsterra_generic"
     assert monetization_for(10.94, "employer payroll cost calculator") == "affiliate_b2b"
 
 
@@ -153,7 +158,7 @@ def test_eight_giants_force_skip():
 
 
 def test_beatable_serp_with_real_demand_is_build():
-    candidate = make_candidate(volume=150_000, cpc=5.0)
+    candidate = make_candidate(keyword="tile calculator", volume=300_000, cpc=5.0)
     candidate.top_domain_list = [f"small{i}.com" for i in range(10)]
     candidate.top_titles = ["unrelated page title"] * 10
     candidate.unoptimized_flags = [True] * 10
@@ -172,9 +177,7 @@ def test_serp_overlap_clusters_and_uses_bucket_max_volume():
     first = make_candidate(
         keyword="ny payroll calculator", volume=33_100, top_domain_list=[f"a{i}.com" for i in range(6)]
     )
-    second = make_candidate(
-        keyword="pay calculator ny", volume=33_100, top_domain_list=[f"a{i}.com" for i in range(6)]
-    )
+    second = make_candidate(keyword="pay calculator ny", volume=33_100, top_domain_list=[f"a{i}.com" for i in range(6)])
     third = make_candidate(keyword="vat calculator", volume=9_900, top_domain_list=[f"b{i}.com" for i in range(6)])
     duplicates = apply_clusters([first, second, third])
     assert id(second) in duplicates
@@ -229,26 +232,36 @@ def test_cloudflare_check_reads_registrable_tier_and_price(monkeypatch):
             "success": True,
             "result": {
                 "domains": [
-                    {"name": "PremiumCalc.com", "registrable": True, "tier": "premium",
-                     "pricing": {"registration_cost": "2500.00"}},
-                    {"name": "premiumcalc.org", "registrable": True, "tier": "standard",
-                     "pricing": {"registration_cost": "12.50"}},
+                    {
+                        "name": "PremiumCalc.com",
+                        "registrable": True,
+                        "tier": "premium",
+                        "pricing": {"registration_cost": "2500.00"},
+                    },
+                    {
+                        "name": "premiumcalc.org",
+                        "registrable": True,
+                        "tier": "standard",
+                        "pricing": {"registration_cost": "12.50"},
+                    },
                 ]
             },
         }
 
-    rows = cloudflare_domain_check(["premiumcalc.com", "premiumcalc.org"], transport=transport)
-    assert rows["premiumcalc.com"]["premium"] is True
-    assert rows["premiumcalc.org"]["price"] == pytest.approx(12.5)
-    found = find_domain("premiumcalc", [".com", ".org"], max_price=15, cf_rows=rows, pause=0)
+    check = cloudflare_domain_check(["premiumcalc.com", "premiumcalc.org"], transport=transport)
+    assert check.ok is True
+    assert check.rows["premiumcalc.com"]["premium"] is True
+    assert check.rows["premiumcalc.org"]["price"] == pytest.approx(12.5)
+    found = find_domain("premiumcalc", [".com", ".org"], max_price=15, cf_check=check, pause=0)
     assert found["tld"] == ".org"
     assert found["price_source"] == "cloudflare"
 
 
 def test_cloudflare_failure_falls_back_to_rdap(monkeypatch):
     monkeypatch.setattr(hunter.time, "sleep", lambda _s: None)
-    assert cloudflare_domain_check(["x.com"], transport=lambda *_: {"success": False}) == {}
-    found = find_domain("x", [".com"], max_price=15, cf_rows={}, opener=_http_error(404), pause=0)
+    failed = cloudflare_domain_check(["x.com"], transport=lambda *_: {"success": False})
+    assert failed.ok is False
+    found = find_domain("x", [".com"], max_price=15, cf_check=failed, opener=_http_error(404), pause=0)
     assert found["status"] == "available"
     assert found["price_source"] == "estimate"
 
@@ -261,8 +274,12 @@ def test_programmatic_potential_flags_state_and_year_pages():
 
 def test_noise_middle_word_is_a_synonym_bucket_but_real_phrases_pass():
     items = [
-        {"type": "organic", "domain": f"site{i}.com", "url": f"https://site{i}.com/x",
-         "title": "Concrete Calculator: Yards, Bags, Weight & Cost"}
+        {
+            "type": "organic",
+            "domain": f"site{i}.com",
+            "url": f"https://site{i}.com/x",
+            "title": "Concrete Calculator: Yards, Bags, Weight & Cost",
+        }
         for i in range(10)
     ]
     figuring = analyze_serp(items, "concrete figuring calculator")
@@ -276,16 +293,19 @@ def test_noise_middle_word_is_a_synonym_bucket_but_real_phrases_pass():
 
 
 def test_branded_tool_is_rejected():
-    ok, reason = qualifies("desmos scientific calculator", volume=368_000, cpc=3.69,
-                           min_volume=300, min_cpc=0.2)
+    ok, reason = qualifies("desmos scientific calculator", volume=368_000, cpc=3.69, min_volume=300, min_cpc=0.2)
     assert not ok
     assert "brand" in reason
 
 
 def test_synonym_bucket_detected_when_top3_titles_miss_the_core_noun():
     items = [
-        {"type": "organic", "domain": f"site{i}.com", "url": f"https://site{i}.com/x",
-         "title": "Sales Tax Calculator - Calculate State Tax"}
+        {
+            "type": "organic",
+            "domain": f"site{i}.com",
+            "url": f"https://site{i}.com/x",
+            "title": "Sales Tax Calculator - Calculate State Tax",
+        }
         for i in range(10)
     ]
     analysis = analyze_serp(items, "retail taxes calculator")
@@ -298,8 +318,12 @@ def test_synonym_bucket_detected_when_top3_titles_miss_the_core_noun():
 
 def test_state_core_terms_accept_full_state_name_in_titles():
     items = [
-        {"type": "organic", "domain": f"site{i}.com", "url": f"https://site{i}.com/x",
-         "title": "Texas Paycheck Calculator"}
+        {
+            "type": "organic",
+            "domain": f"site{i}.com",
+            "url": f"https://site{i}.com/x",
+            "title": "Texas Paycheck Calculator",
+        }
         for i in range(10)
     ]
     assert analyze_serp(items, "tx paycheck calculator")["core_present"] is True
@@ -307,18 +331,21 @@ def test_state_core_terms_accept_full_state_name_in_titles():
 
 
 def test_title_signals_flag_stale_and_bloated_results():
-    signals = title_signals([
-        "Payroll Calculator 2019", "Free Calculator | Payroll | Tax | Pay | Salary | 2026",
-        "Calculator 2024", "Calculator",
-    ])
+    signals = title_signals(
+        [
+            "Payroll Calculator 2019",
+            "Free Calculator | Payroll | Tax | Pay | Salary | 2026",
+            "Calculator 2024",
+            "Calculator",
+        ]
+    )
     assert signals["stale_count"] == 2
     assert signals["bloated_count"] == 1
 
 
 def test_indie_site_in_top5_boosts_weak_score():
     analysis = {
-        "domains": ["indie-tool.com"] + [f"giant{i}.com" for i in range(4)]
-        + [f"small{i}.com" for i in range(5)],
+        "domains": ["indie-tool.com"] + [f"giant{i}.com" for i in range(4)] + [f"small{i}.com" for i in range(5)],
         "titles": ["unrelated"] * 10,
         "unoptimized": [True] * 10,
         "title_match_rate": 0.0,
@@ -338,17 +365,72 @@ def test_indie_site_in_top5_boosts_weak_score():
     assert scored["weak_score"] >= 45
 
 
-def test_adsense_tier_takes_a_review_lag(monkeypatch):
-    lagged = evaluate(volume=100_000, cpc=5.0, aio=False, paid_count=0, answer_box=False,
-                      tld=".com", domain_annual_usd=11.0, setup_cost_usd=371.0,
-                      base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS,
-                      keyword="tile calculator", lag_months=2)
-    instant = evaluate(volume=100_000, cpc=5.0, aio=False, paid_count=0, answer_box=False,
-                       tld=".com", domain_annual_usd=11.0, setup_cost_usd=371.0,
-                       base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS,
-                       keyword="tile calculator", lag_months=0)
+def test_monetization_lag_delays_the_first_revenue_month():
+    lagged = evaluate(
+        volume=100_000,
+        cpc=5.0,
+        aio=False,
+        paid_count=0,
+        answer_box=False,
+        tld=".com",
+        domain_annual_usd=11.0,
+        setup_cost_usd=371.0,
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+        keyword="tile calculator",
+        lag_months=2,
+    )
+    instant = evaluate(
+        volume=100_000,
+        cpc=5.0,
+        aio=False,
+        paid_count=0,
+        answer_box=False,
+        tld=".com",
+        domain_annual_usd=11.0,
+        setup_cost_usd=371.0,
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+        keyword="tile calculator",
+        lag_months=0,
+    )
     assert lagged["projection"][0]["revenue_usd"] == 0
     assert lagged["gross_36m_usd"] < instant["gross_36m_usd"]
+
+
+def test_google_unit_converter_cuts_ctr_hard():
+    plain = evaluate(
+        volume=100_000,
+        cpc=3.0,
+        aio=False,
+        paid_count=0,
+        answer_box=False,
+        tld=".com",
+        domain_annual_usd=11.0,
+        setup_cost_usd=371.0,
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+        keyword="sod calculator",
+    )
+    widget = evaluate(
+        volume=100_000,
+        cpc=3.0,
+        aio=False,
+        paid_count=0,
+        answer_box=False,
+        tld=".com",
+        domain_annual_usd=11.0,
+        setup_cost_usd=371.0,
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+        keyword="sod calculator",
+        unit_converter=True,
+    )
+    assert widget["ctr"] == pytest.approx(plain["ctr"] * 0.3)
 
 
 def test_seasonality_finds_peak_and_launch_month():
@@ -411,15 +493,25 @@ def test_calibration_script_measures_ctr_fail_rate_and_rpm():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     rows = [
-        {"impressions": "10000", "clicks": "500", "revenue_usd": "15", "months_since_launch": "6",
-         "monetization": "adsense_finance"},
-        {"impressions": "2000", "clicks": "0", "revenue_usd": "0", "months_since_launch": "7",
-         "monetization": "adsense_finance"},
+        {
+            "impressions": "10000",
+            "clicks": "500",
+            "revenue_usd": "15",
+            "months_since_launch": "6",
+            "monetization": "adsterra_generic",
+        },
+        {
+            "impressions": "2000",
+            "clicks": "0",
+            "revenue_usd": "0",
+            "months_since_launch": "7",
+            "monetization": "adsterra_generic",
+        },
     ]
     result = module.calibrate(rows)
     assert result["base_ctr"] == pytest.approx(0.0417)
     assert result["p_fail"] == pytest.approx(0.5)
-    assert result["rpm_tiers"]["adsense_finance"] == pytest.approx(30.0)
+    assert result["rpm_tiers"]["adsterra_generic"] == pytest.approx(30.0)
 
 
 def test_bucket_dedupe_keeps_cleanest_phrasing_per_volume():
@@ -439,7 +531,7 @@ def test_root_domain_handles_subdomains_and_two_part_suffixes():
 
 
 def test_marginal_roi_is_skipped_even_when_ev_is_positive():
-    candidate = make_candidate(volume=60_000, cpc=3.0)
+    candidate = make_candidate(volume=460_000, cpc=3.0)
     candidate.top_domain_list = [f"small{i}.com" for i in range(10)]
     candidate.top_titles = ["unrelated title"] * 10
     candidate.unoptimized_flags = [True] * 10
@@ -474,11 +566,105 @@ def test_cloudflare_credentials_can_come_from_env_credentials(monkeypatch):
         seen["auth"] = headers["Authorization"]
         return {"success": True, "result": {"domains": []}}
 
-    for name in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_REGISTRAR_API_TOKEN",
-                 "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_REGISTRAR_ACCOUNT_ID"):
+    for name in (
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_REGISTRAR_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_REGISTRAR_ACCOUNT_ID",
+    ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(hunter, "load_env_credentials_file",
-                        lambda: {"CLOUDFLARE_REGISTRAR_API_TOKEN": "from-file",
-                                 "CLOUDFLARE_REGISTRAR_ACCOUNT_ID": "acct"})
+    monkeypatch.setattr(
+        hunter,
+        "load_env_credentials_file",
+        lambda: {"CLOUDFLARE_REGISTRAR_API_TOKEN": "from-file", "CLOUDFLARE_REGISTRAR_ACCOUNT_ID": "acct"},
+    )
     cloudflare_domain_check(["x.com"], transport=transport)
     assert seen["auth"] == "Bearer from-file"
+
+
+def test_cloudflare_definitive_false_never_falls_back_to_rdap():
+    def opener(*_args, **_kwargs):
+        raise AssertionError("RDAP must not be called after a definitive API answer")
+
+    premium = CloudflareCheck(
+        ok=True,
+        rows={"x.com": {"available": False, "premium": True, "price": 0.0, "renewal": 0.0, "reason": "domain_premium"}},
+    )
+    assert find_domain("x", [".com"], max_price=15, cf_check=premium, opener=opener, pause=0)["status"] == "premium"
+
+    taken = CloudflareCheck(
+        ok=True,
+        rows={
+            "x.com": {
+                "available": False,
+                "premium": False,
+                "price": 0.0,
+                "renewal": 0.0,
+                "reason": "domain_unavailable",
+            }
+        },
+    )
+    assert find_domain("x", [".com"], max_price=15, cf_check=taken, opener=opener, pause=0)["status"] == "taken"
+
+    unsupported = CloudflareCheck(
+        ok=True,
+        rows={
+            "x.com": {
+                "available": False,
+                "premium": False,
+                "price": 0.0,
+                "renewal": 0.0,
+                "reason": "extension_not_supported_via_api",
+            }
+        },
+    )
+    result = find_domain("x", [".com"], max_price=15, cf_check=unsupported, opener=opener, pause=0)
+    assert result["status"] == "unsupported"
+
+
+def test_cloudflare_success_without_the_domain_is_unsupported_not_rdap():
+    def opener(*_args, **_kwargs):
+        raise AssertionError("RDAP must not be called when the API succeeded")
+
+    check = CloudflareCheck(ok=True, rows={})
+    found = find_domain("x", [".io"], max_price=15, cf_check=check, opener=opener, pause=0)
+    assert found["status"] == "unsupported"
+    assert found["price_source"] == "none"
+
+
+def test_renewal_cost_drives_opex_not_the_first_year_price():
+    candidate = make_candidate(keyword="tile calculator", volume=300_000, cpc=5.0)
+    candidate.domain_price_usd = 9.0
+    candidate.domain_renewal_usd = 24.0
+    candidate.top_domain_list = [f"small{i}.com" for i in range(10)]
+    candidate.top_titles = ["unrelated"] * 10
+    candidate.unoptimized_flags = [True] * 10
+    candidate.title_match_rate = 0.0
+    authority = {f"small{i}.com": {"dr": 10.0, "rd": 20.0} for i in range(10)}
+    apply_authority(candidate, authority)
+    hunter.score_candidate(candidate, parse_args([]), base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
+    assert candidate.projection[0]["opex_usd"] == pytest.approx(2.0)
+
+
+def test_probe_labels_a_negative_ev_calibration_experiment():
+    def candidate():
+        item = make_candidate(keyword="tile calculator", volume=10_000, cpc=5.0)
+        item.top_domain_list = [f"small{i}.com" for i in range(10)]
+        item.top_titles = ["unrelated"] * 10
+        item.unoptimized_flags = [True] * 10
+        item.title_match_rate = 0.0
+        authority = {f"small{i}.com": {"dr": 10.0, "rd": 20.0} for i in range(10)}
+        apply_authority(item, authority)
+        hunter.score_candidate(item, parse_args([]), base_ctr=0.06, p_fail=0.65,
+                               rpm_tiers=hunter.RPM_TIERS)
+        return item
+
+    strict = candidate()
+    assert strict.ev_usd < 0
+    assert strict.decision == "SKIP"
+
+    probe = candidate()
+    hunter.score_candidate(probe, parse_args(["--probe"]), base_ctr=0.06, p_fail=0.65,
+                           rpm_tiers=hunter.RPM_TIERS)
+    assert probe.decision == "PROBE"
+    assert "calibration probe" in probe.reason

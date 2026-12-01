@@ -803,10 +803,7 @@ class DataForSEOClient:
         (each carrying `keyword` + `items`). Use ONLY for interactive single
         queries; batch discovery MUST go through post_serp_tasks/collect_ready_tasks.
         """
-        endpoint = (
-            "/serp/google/organic/live/advanced" if advanced
-            else "/serp/google/organic/live/regular"
-        )
+        endpoint = "/serp/google/organic/live/advanced" if advanced else "/serp/google/organic/live/regular"
         envelope = self._post(
             endpoint,
             [self._task(keyword, location_code, language_code, depth, None, None, None)],
