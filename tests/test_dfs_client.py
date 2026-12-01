@@ -37,6 +37,7 @@ def test_labs_items_normalize_volume_cpc_and_difficulty():
             "volume": 33100.0,
             "difficulty": 0,
             "cpc": 11.04,
+            "monthly_searches": [],
             "serp_items": [],
         }
     ]
@@ -60,6 +61,25 @@ def test_item_domain_resolves_google_redirects_from_breadcrumb():
 def test_serp_cost_is_three_x_cheaper_in_queue_mode():
     assert estimate_serp_cost(1000, "queue") == pytest.approx(0.60)
     assert estimate_serp_cost(1000, "live") == pytest.approx(2.00)
+
+
+def test_bulk_authority_endpoints_normalize_targets():
+    envelope = {
+        "status_code": 20000,
+        "tasks": [
+            {
+                "status_code": 20000,
+                "result": [{"items": [{"target": "Adp.com", "rank": 664}]}],
+            }
+        ],
+    }
+    assert _client(envelope).bulk_ranks(["adp.com"]) == {"adp.com": 664.0}
+
+    spam = {
+        "status_code": 20000,
+        "tasks": [{"status_code": 20000, "result": [{"items": [{"target": "adp.com", "spam_score": 4}]}]}],
+    }
+    assert _client(spam).bulk_spam_score(["adp.com"]) == {"adp.com": 4.0}
 
 
 def test_explicit_credentials_win():

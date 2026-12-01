@@ -1,96 +1,120 @@
 ---
 name: emd-hunter
 description: >-
-  Hunt exact-match utility domains (EMDs) that are actually worth building, ranked by expected value with a month-by-month revenue/ROI projection. Use when asked which micro-tool/utility domain to build or buy, to find available keyword domains (calculator/converter/generator/formatter/checker), to score domain opportunities by EV/ROI, or to sanity-check a domain idea before spending money. Buy-and-hold is rejected by design: the output is one build decision, not a domain portfolio.
+  Hunt exact-match utility domains that can actually rank and earn, using
+  domain-level SERP weakness (root-domain authority of the top 10), realistic
+  CTR/RPM assumptions, SERP-overlap clustering, and registrar/wayback vetting.
+  Use when asked which micro-tool/utility domain to build or buy, to find
+  available keyword domains (calculator/converter/generator/formatter/checker),
+  to score domain opportunities by risk-adjusted EV, or to sanity-check a domain
+  idea before spending money. Buy-and-hold is rejected by design: the output is
+  one build decision, not a domain portfolio.
 ---
 
-# emd-hunter: exact-match utility domains, ranked by EV
+# emd-hunter: domains that can rank, not domains that look easy
 
-**Thesis:** buying and holding EMDs is a losing trade (no ranking boost, renewal fees, thin buyer demand). Using search data to find an available EMD and *shipping a single-purpose tool on it the same week* is the profitable play. This skill produces one decision per run: `BUILD`, `WATCH`, or `SKIP`.
+**Thesis:** buying and holding EMDs is a losing trade. Using search data to find an available EMD and shipping a single-purpose tool on it is only profitable when the top 10 is *actually* beatable and the monetization matches the keyword's CPC. This skill outputs one decision per run: `BUILD`, `WATCH`, or `SKIP`.
+
+## What v1.1 fixed
+
+| Old assumption | Why it was wrong | v1.1 |
+|---|---|---|
+| DataForSEO `KD 0` | A page with 11 backlinks can sit on a DR 85 domain (ADP, Forbes) | Root-domain authority for every top-10 result; 8+ giants = SKIP |
+| 22% CTR (rank 1-3) | Paid payroll ads + AI Overviews push organic down | 6% blended baseline, multiplied by crowding haircuts |
+| Flat `$45` RPM | Adsterra pays $1–$5; premium finance needs 50k sessions | Tiered RPM by CPC: affiliate $35 / AdSense $12 / Adsterra $3 |
+| `p_fail` = 15% | Most new EMDs never crack page 1 | 65%, with a 36-month ramp |
+| Summing bucketed volume | Rows 1–5 all showed 33,100 | SERP-overlap clustering, cluster volume = bucket max |
+| RDAP availability | Proves unregistered, not that it isn't a $2,500 premium | Porkbun price/premium when keys exist, else estimate |
+| Nothing | Expired casino PBNs keep a penalty | Wayback CDX spam check before BUILD |
 
 ## Run it
 
 ```bash
-# 0. Always see the plan and cost first (no network)
-python3 .agents/skills/emd-hunter/scripts/emd_hunter.py --dry-run
-
-# 1. Default hunt: 28 utility seeds, one batched Labs call, <=25 RDAP checks, SERP for available only
-python3 .agents/skills/emd-hunter/scripts/emd_hunter.py
-
-# 2. Targeted hunt with a tighter gate
-python3 .agents/skills/emd-hunter/scripts/emd_hunter.py \
-  --seeds "iban checker,pdf converter,cron expression generator" \
-  --min-volume 800 --max-kd 25 --max-domains 12 --top 5
-
-# 3. Add exact-match expansion on top of the batched ideas call
-python3 .agents/skills/emd-hunter/scripts/emd_hunter.py --exact --max-domains 10
-
-# 4. Cheap mode (no SERP spend, LOW confidence ranking)
-python3 .agents/skills/emd-hunter/scripts/emd_hunter.py --serp-mode off
+python3 scripts/emd_hunter.py --dry-run            # plan + cost, no network
+python3 scripts/emd_hunter.py                      # full run, 8 SERPs max
+python3 scripts/emd_hunter.py --cheap-pass         # availability/pricing only
+python3 scripts/emd_hunter.py --seeds "iban checker,pdf converter" --max-serp 5
 ```
 
-Output lands in `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}` (never in the repo root). Credentials come from `.env.credentials` (`DATAFORSEO_LOGIN`/`DATAFORSEO_PASSWORD` or `DFS_LOGIN`/`DFS_PASSWORD`); never hardcode them.
+Credentials: `DATAFORSEO_LOGIN`/`DATAFORSEO_PASSWORD` (or `DFS_*`) in the environment or `.env.credentials`; set `DATAFORSEO_ENV_DIR` when running from outside the repo. Optional `PORKBUN_API_KEY`/`PORKBUN_SECRET_KEY` for real prices.
 
-## Pipeline (cheap → expensive, each stage gates the next)
+Output: `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}`.
+
+## Pipeline (two-stage, cheap first)
 
 | Stage | What | Cost | Gate |
 |---|---|---|---|
-| 1. Seed expansion | `dataforseo_labs/google/keyword_ideas/live`, one batched call for all seeds (`--exact` adds per-seed `keyword_suggestions`, ~$0.0125 each) | ~$0.07 | volume floor applied server-side |
-| 2. Local filter | 2–3 words, contains a utility modifier, slug ≤22 chars, no brand token, difficulty present | free | rejects ~75% |
-| 3. Exact volume | `keywords_data/google_ads/search_volume/live` batch — Labs reports the *cluster* volume, so `pdf pdf converter` claims the same 246k as `pdf converter` | ~$0.075/1,000 | below-floor phrases dropped |
-| 4. Availability | RDAP via `rdap.org` (no registrar key) for the top N only | free | `available` only |
-| 5. SERP weakness | DataForSEO SERP, **available domains only**; `live` default, `queue` for scale | $0.002 / $0.0006 per SERP | top-3 shape |
-| 6. EV model + clustering | CTR, RPM, ramp, discount, failure probability; word-order/state variants collapse to one opportunity | free | rank + decision |
+| 1 | `keyword_ideas/live`, one batched call | ~$0.07 | volume floor |
+| 2 | Local filter: 2–3 words, utility modifier, no brand token | free | ~75% rejected |
+| 3 | Exact-phrase volume batch | ~$0.075/1k | below-floor dropped |
+| 4 | Registrar: Porkbun price/premium, else RDAP + estimate | free | available, ≤ `--max-price`, not premium |
+| 5 | SERP top-10 for available only (`--max-serp`) | $0.002 each | — |
+| 6 | Authority: 3 bulk Backlinks calls for every organic root domain | ~$0.07 | 8+ giants = SKIP |
+| 7 | Wayback CDX spam check | free | spam = SKIP |
+| 8 | SERP-overlap clustering + EV | free | BUILD/WATCH/SKIP |
 
-Stage 5 uses `serp_vulnerability_score()` from the vendored `scripts/dfs_client.py` (forum/UGC share, title exact-match rate, AIO/local-pack crowding). The client is self-contained: no sibling skill, no spoofed UAs, no search operators (5× billing).
+`--cheap-pass` stops after stage 4.
 
-## EV model (defaults, all overridable)
+## Model (defaults, all overridable)
 
 ```
-p_top3      = clamp(0.85 - 0.007·KD + 0.003·(vuln - 50), 0.05, 0.90)
-CTR         = p_top3·0.22 + (1-p_top3)·0.035          # pos 1-3 vs 4-10
-CTR        *= 0.75 if AI Overview present              # utilities keep most clicks
-RPM         = clamp(CPC · 12, $1.5, $45)               # 1-2% ad CTR, display only
-ramp_months = clamp(3 + KD/10, 3, 12)                  # linear ramp to steady state
-EV          = (1 - p_fail)·(PV(revenue) - PV(opex)) - setup_cost
-setup_cost  = build_hours·hourly_rate + year-1 domain price
-p_fail      = 0.15, discount = 10%/yr, horizon = 36 months
+CTR   = 0.06 × (0.60 if AI Overview) × (0.70 if 3+ paid blocks)
+             × (0.40 if answer_box)   × (0.85 if TLD != .com)
+
+RPM   = 35  affiliate_b2b   (CPC >= $8)
+      | 12  adsense_finance (CPC >= $2)
+      |  3  adsterra_tier1  (CPC <  $2)
+
+ramp  = months 1-3 5% | 4-6 30% | 7-12 75% | 13-36 100%
+EV    = (1 - 0.65) × (gross_36m - opex_36m) - setup_cost
 ```
 
-Each candidate is evaluated three times (base, pessimistic CTR×0.6/RPM×0.6, optimistic CTR×1.3/RPM×1.4) so the output is a **range**, never a point estimate. `EV/hr` divides EV by build hours — the return-on-time number.
+Weak-spot score (0–100), computed from root-domain authority of the actual top 10:
 
-Flags that change the economics: `--build-hours`, `--hourly-rate`, `--maintenance-monthly`, `--discount-rate`, `--p-fail`, `--horizon`, `--min-volume`, `--max-kd`, `--min-cpc`, `--tlds`.
+```
+beatable = root RD < 100 OR DR < 30 OR forum/UGC OR keyword missing from <title>
+giant    = DR >= 60 OR RD >= 5000
+
+score = 50×(beatable/10) + 20×(1-title_match) + 10 if forum
+        + 10 if no AIO + 10 if no answer_box - 10 if paid >= 3
+
+score ×= 0.4 if giants >= 6, × 0.7 if giants >= 4
+```
+
+KD is still fetched for reference but **never decides anything**.
 
 ## Decision gates (fail closed)
 
-- `SKIP` — domain not available/unknown, or EV ≤ 0 at base assumptions. **Never buy.**
-- `WATCH` — positive EV but no SERP evidence, a title-optimized SERP (vulnerability < 40), or two incumbent utility tools in the top 3 (`calculator.net`, `omnicalculator.com`, `smallpdf.com`, …). Do not spend; rerun with `--serp-mode live` or find a weaker keyword.
-- `BUILD` — available EMD, SERP vulnerability ≥ 40, fewer than two incumbents in the top 3, EV > 0. This is the only buy signal.
+- `SKIP` — domain taken/unknown/premium/over budget, Wayback spam hit, 8+ giants, EV ≤ 0, or ROI < 1× (`--min-roi`).
+- `WATCH` — positive EV but no SERP evidence or weak score < 45.
+- `BUILD` — available EMD, no spam history, fewer than 8 giants, weak score ≥ 45, EV > 0.
 
-Additional hard rules:
+Cluster rule: two keywords sharing **4+ top-10 URLs** are one opportunity. Cluster volume is the bucket maximum, never the sum; non-representative rows are marked `SKIP — same SERP cluster as …`.
 
-1. **One domain per validated build.** A run may output several BUILD-grade rows; buy exactly one, ship it, and only scale after it ranks. Hoarding 50 domains is the failure mode this skill exists to prevent.
-2. **RDAP is availability only, not price.** `TLD_PRICES_USD` is an at-cost estimate; confirm at the registrar before paying. `.io` is ~3× `.com` and often kills the EV.
-3. **Brand tokens are rejected** (`shopify`, `excel`, `chatgpt`, …) — UDRP risk and no clean exit.
-4. **No AIO veto.** Utility queries still earn clicks under AI Overviews; the 0.75 factor prices the risk instead of discarding the keyword.
-5. **One opportunity, not one row.** `ny payroll calculator`, `pay calculator ny` and `nys pay calculator` share a token cluster and collapse to one BUILD; every other row in the cluster is marked `SKIP — same opportunity as …`. Read the top cluster, not the top ten rows.
-6. **No fabricated precision.** If a run has no SERP evidence, the verdict is `WATCH`, and the table is labeled low-confidence. Never present a modeled EV as measured revenue. A single SERP snapshot can move the vulnerability score ±10 points between datacenters — re-run before paying for the domain.
-7. **One archetype, one site.** If the BUILD rows are state/word variants of one tool (NY/NC/NJ paycheck calculators), build ONE multi-state tool on the strongest domain instead of N state EMDs. `KD = 0` is real, not missing data: it means the top-10 backlink profile is trivially weak (check `avg_backlinks_info` when in doubt).
+## Hard rules
 
-## After a BUILD verdict
+1. **One domain per validated build.** Multiple BUILD rows are variants of one opportunity until proven otherwise.
+2. **CPC picks the monetization.** A $11 CPC keyword modeled on Adsterra popunders is fiction; it needs an affiliate/lead-gen offer or it is not worth building.
+3. **Registrar price is not optional.** RDAP proves availability only; a premium domain at $2,500 kills the EV.
+4. **Wayback or no BUILD.** A previously spammed domain inherits the penalty.
+5. **`.com` first.** Non-commercial TLDs take a 15% CTR haircut; finance on `.org` converts worse unless the SERP is already `.org`-dominated.
+6. **Seasonality changes launch timing.** Peak/trough ratio ≥ 2.5 flags a seasonal tool; launch 2–3 months before the peak.
+7. **Programmatic beats single-page.** State/year/variant keywords get a `high` programmatic flag: one multi-state site beats N state EMDs.
+8. **No fabricated precision.** EV is a range (pessimistic/base/optimistic) and a modeled number, not measured revenue. A single SERP snapshot moves the weak score ±10 points; re-run before paying.
 
-The row already carries the build brief (`tool_type`): inputs → output, no signup, no backend where the tool can be client-side. Ship it, then pre-register the kill rule before launch:
+## Calibration (90 days)
 
-- 30 days: indexed and ≥1 impression/day in GSC, else fix indexability.
-- 90 days: top-10 for the exact keyword, else `WATCH` and stop spending.
-- 180 days: revenue ≥ 50% of the base steady-state estimate, else kill or pivot the keyword.
+```bash
+python3 scripts/calibrate.py --csv actuals.csv
+```
 
-Log the outcome; the next run's `--p-fail` and RPM assumptions should reflect measured results, not defaults.
+CSV columns: `domain,impressions,clicks,revenue_usd,months_since_launch,monetization`.
+It writes `~/.seo_fleet/emd_hunter/calibration.json` with measured `base_ctr`, `p_fail` (share of mature domains under 10 clicks/mo) and per-tier RPM. The hunter loads it automatically; CLI flags still win.
 
 ## Tests
 
 ```bash
-./uv run pytest .agents/skills/emd-hunter/tests -q
+python3 -m pytest tests -q
 ```
 
-Covers the CTR curve, RPM clamps, projection ramp, EV bracketing, qualification gates, and RDAP fail-closed classification — all offline.
+Covers CTR haircuts, tiered RPM, ramp, risk-adjusted EV, giant rejection, beatable BUILD, SERP-overlap clustering, bucket volume, Wayback spam, RDAP fail-closed, Porkbun premium fall-through, seasonality, programmatic flags, calibration, and the vendored DataForSEO client contract. All offline.

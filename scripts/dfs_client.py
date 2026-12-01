@@ -382,6 +382,7 @@ def _normalize_labs_items(items: Iterable[dict[str, Any]]) -> list[dict[str, Any
                 "volume": float(info.get("search_volume") or 0),
                 "difficulty": difficulty,
                 "cpc": float(info.get("cpc") or 0),
+                "monthly_searches": info.get("monthly_searches") or [],
                 "serp_items": (item.get("serp_info") or {}).get("se_items") or [],
             }
         )
@@ -794,6 +795,7 @@ class DataForSEOClient:
         location_code: int = DEFAULT_LOCATION_CODE,
         language_code: str = DEFAULT_LANGUAGE_CODE,
         depth: int = DEFAULT_DEPTH,
+        advanced: bool = False,
     ) -> list[dict[str, Any]]:
         """Synchronous Live SERP fetch (~$0.002/SERP, >3x queue cost).
 
@@ -801,8 +803,12 @@ class DataForSEOClient:
         (each carrying `keyword` + `items`). Use ONLY for interactive single
         queries; batch discovery MUST go through post_serp_tasks/collect_ready_tasks.
         """
+        endpoint = (
+            "/serp/google/organic/live/advanced" if advanced
+            else "/serp/google/organic/live/regular"
+        )
         envelope = self._post(
-            "/serp/google/organic/live/regular",
+            endpoint,
             [self._task(keyword, location_code, language_code, depth, None, None, None)],
         )
         fetched: list[dict[str, Any]] = []
@@ -888,6 +894,35 @@ class DataForSEOClient:
                 self.last_queue_state["completed"].append(task_id)
         self.last_queue_state["fetched"] = len(fetched)
         return fetched
+
+    # ------------------------------------------------------- bulk authority
+
+    def _bulk(self, path: str, targets: Iterable[str], field: str) -> dict[str, float]:
+        unique = [t for t in dict.fromkeys(str(x).strip().lower() for x in targets) if t][:1000]
+        values: dict[str, float] = {}
+        for chunk in [unique[i : i + 1000] for i in range(0, len(unique), 1000)]:
+            if not chunk:
+                continue
+            data = self._post(path, [{"targets": chunk}])
+            _raise_on_task_errors(data, path)
+            for task in data.get("tasks") or []:
+                for result in task.get("result") or []:
+                    for item in result.get("items") or []:
+                        target = str(item.get("target") or "").strip().lower()
+                        value = item.get(field)
+                        if target and value is not None:
+                            values[target] = float(value)
+        return values
+
+    def bulk_ranks(self, targets: Iterable[str]) -> dict[str, float]:
+        """DataForSEO domain rank (0-1000) per target; divide by 10 for a DR-like score."""
+        return self._bulk("/backlinks/bulk_ranks/live", targets, "rank")
+
+    def bulk_referring_domains(self, targets: Iterable[str]) -> dict[str, float]:
+        return self._bulk("/backlinks/bulk_referring_domains/live", targets, "referring_domains")
+
+    def bulk_spam_score(self, targets: Iterable[str]) -> dict[str, float]:
+        return self._bulk("/backlinks/bulk_spam_score/live", targets, "spam_score")
 
     # ----------------------------------------------------------------- output
 
@@ -1051,3 +1086,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# Public aliases used by the hunter (kept private inside this module).
+item_domain = _item_domain
+tokenize = _tokenize

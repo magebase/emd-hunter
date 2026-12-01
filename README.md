@@ -1,47 +1,47 @@
 # emd-hunter
 
-Find exact-match utility domains worth building, ranked by expected value with a month-by-month revenue and ROI projection.
+Find exact-match utility domains that can actually rank and earn, ranked by risk-adjusted expected value with a 36-month revenue projection.
 
-This is the standalone skill repo. The script is stdlib-only (`urllib`), needs no SDK, and talks to DataForSEO for keyword/SERP data and to RDAP (free) for domain availability.
+Stdlib only (`urllib`). DataForSEO for keyword/SERP/authority data, RDAP or Porkbun for availability, Wayback CDX for spam history.
 
 ## Thesis
 
-Buying and holding EMDs is a losing trade: Google removed the EMD ranking boost, parked domains earn nothing, and renewal fees compound. The profitable play is to use search data to find an available EMD and ship a single-purpose tool on it the same week. This skill outputs one decision per run: `BUILD`, `WATCH`, or `SKIP`.
+Buy-and-hold EMDs is a losing trade. Hunt-and-build works only when the top 10 is genuinely beatable and the monetization matches the keyword's CPC. One decision per run: `BUILD`, `WATCH`, or `SKIP`.
 
 ## Quick start
 
 ```bash
-python3 scripts/emd_hunter.py --dry-run          # plan + cost, no network
-python3 scripts/emd_hunter.py                    # default 28 utility seeds
-python3 scripts/emd_hunter.py --seeds "iban checker,pdf converter" --max-domains 10
+python3 scripts/emd_hunter.py --dry-run
+python3 scripts/emd_hunter.py --max-serp 8
+python3 scripts/emd_hunter.py --cheap-pass
+python3 scripts/calibrate.py --csv actuals.csv
 ```
 
-Credentials come from the environment or `.env.credentials` (`DATAFORSEO_LOGIN`/`DATAFORSEO_PASSWORD` or `DFS_LOGIN`/`DFS_PASSWORD`). Never hardcode them.
+Credentials: `DATAFORSEO_LOGIN`/`DATAFORSEO_PASSWORD` (or `DFS_*`) in the environment or `.env.credentials`; `DATAFORSEO_ENV_DIR` points at the file's folder when running outside the repo. Optional `PORKBUN_API_KEY`/`PORKBUN_SECRET_KEY`.
 
 Output: `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}`.
 
-## Pipeline
-
-1. `keyword_ideas/live` — one batched call for all seeds (~$0.07).
-2. Local filter — 2–3 words, utility modifier, no brand token, difficulty present.
-3. Exact-phrase volume — Keywords Data batch; Labs reports cluster volume, which overstates variants by 10–100×.
-4. RDAP availability — free, fail closed on rate limits.
-5. SERP weakness — paid, available domains only; queue mode is 3× cheaper for scale.
-6. EV model + clustering — state/word variants collapse to one opportunity.
-
-## EV model
+## Model
 
 ```
-p_top3      = clamp(0.85 - 0.007*KD + 0.003*(vuln - 50), 0.05, 0.90)
-CTR         = p_top3*0.22 + (1-p_top3)*0.035
-CTR        *= 0.75 if AI Overview present
-RPM         = clamp(CPC * 12, $1.5, $45)
-ramp_months = clamp(3 + KD/10, 3, 12)
-EV          = (1 - p_fail)*(PV(revenue) - PV(opex)) - setup_cost
-p_fail      = 0.15, discount = 10%/yr, horizon = 36 months
+CTR   = 0.06 × (0.60 if AI Overview) × (0.70 if 3+ paid blocks)
+             × (0.40 if answer_box)   × (0.85 if TLD != .com)
+
+RPM   = 35 affiliate_b2b (CPC >= $8) | 12 adsense_finance (CPC >= $2) | 3 adsterra_tier1
+
+ramp  = 1-3 mo 5% | 4-6 mo 30% | 7-12 mo 75% | 13-36 mo 100%
+EV    = (1 - 0.65) × (gross_36m - opex) - setup_cost
 ```
 
-Every candidate is evaluated base / pessimistic (CTR×0.6, RPM×0.6) / optimistic (CTR×1.3, RPM×1.4), so the answer is a range. `EV/hr` is the return on build time.
+SERP weakness is domain-level: every top-10 root domain is checked for referring domains and rank (3 bulk Backlinks calls). 8+ DR 60+ giants is an automatic SKIP; the weak score rewards low-authority slots, forum results, missing title matches, and penalizes AI Overviews, answer boxes, and paid-heavy SERPs.
+
+Clustering is SERP-overlap (4+ shared top-10 URLs), and a cluster counts its volume once (bucket max), never the sum of Google's bucketed variants.
+
+## Gates
+
+- SKIP: unavailable, premium, over budget, Wayback spam, 8+ giants, EV ≤ 0
+- WATCH: no SERP evidence or weak score < 45
+- BUILD: available, no spam history, beatable SERP, positive EV
 
 ## Install for every harness
 
@@ -58,8 +58,6 @@ ln -sfn ~/skills/emd-hunter ~/.cursor/skills/emd-hunter
 ```bash
 python3 -m pytest tests -q
 ```
-
-Covers the CTR curve, RPM clamps, projection ramp, EV bracketing, qualification gates, RDAP fail-closed classification, cluster collapse, and the vendored DataForSEO client contract. All offline.
 
 ## License
 

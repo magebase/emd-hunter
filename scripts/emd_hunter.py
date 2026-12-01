@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
-"""emd_hunter.py - find exact-match utility domains, rank by expected value, project revenue.
+"""emd_hunter.py - domain-level EV for exact-match utility domains (v1.1).
 
-Pipeline (cheap -> expensive, every paid stage gated on the previous one):
+What changed from v1.0: page-level "KD 0" is gone. Difficulty now comes from the
+root-domain authority of the actual top-10, CTR is a realistic 6% baseline with
+SERP crowding haircuts, RPM is tiered by monetization model, failure probability
+is 65%, and one 36-month ramp replaces the fantasy #1-ranking curve.
 
-  1. DataForSEO Labs keyword_ideas/live, ONE batched call for all seeds
-     (--exact adds per-seed keyword_suggestions/live calls, ~$0.0125 each).
-  2. Local filter (utility modifier, 2-3 words, volume/KD/CPC floors, brand denylist).
-  3. Free RDAP availability check (rdap.org, no registrar key) for the top N only.
-  4. SERP weakness (DataForSEO, paid) for AVAILABLE domains only.
-  5. EV model: CTR from difficulty + measured SERP weakness, ad RPM from CPC,
-     linear ranking ramp, 10% discount, execution-failure probability.
-
-Reuses .agents/skills/improve-seo-with-data/scripts/dataforseo_client.py for
-credentials, cost routing, and the SERP vulnerability score.
+Pipeline (cheap -> expensive):
+  1. Labs keyword_ideas, one batched call.
+  2. Local filter: 2-3 words, utility modifier, no brand token.
+  3. Exact-phrase volume (Google Ads batch) - Labs reports cluster volume.
+  4. Registrar price (Porkbun if keys exist, else RDAP + estimate), premium reject.
+  5. SERP top-10 for available domains only.
+  6. Root-domain authority for every organic result (3 bulk Backlinks calls).
+  7. Wayback CDX spam check per candidate domain (free).
+  8. SERP-overlap clustering (4+ shared URLs), EV, verdict.
 
 Usage:
     python3 scripts/emd_hunter.py --dry-run
-    python3 scripts/emd_hunter.py --seeds "iban checker,pdf converter" --max-domains 10
-    python3 scripts/emd_hunter.py --min-volume 1000 --max-kd 25 --top 5 --serp-mode queue
+    python3 scripts/emd_hunter.py --max-serp 10
+    python3 scripts/emd_hunter.py --cheap-pass --max-domains 25
 """
 
 from __future__ import annotations
@@ -31,14 +33,20 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from dfs_client import DataForSEOClient, estimate_serp_cost, resolve_credentials
+from dfs_client import (
+    DataForSEOClient,
+    estimate_serp_cost,
+    item_domain,
+    resolve_credentials,
+    tokenize,
+)
 
-# --------------------------------------------------------------------- knobs
+# --------------------------------------------------------------------- seeds
 
 DEFAULT_SEEDS = [
     "mortgage calculator",
@@ -84,7 +92,6 @@ UTILITY_MODIFIERS = (
     "counter",
 )
 
-# An EMD built on someone else's brand invites a UDRP and caps the exit.
 BRAND_TOKENS = frozenset(
     {
         "adp",
@@ -106,10 +113,10 @@ BRAND_TOKENS = frozenset(
         "hubspot",
         "instagram",
         "iphone",
+        "irs",
         "microsoft",
         "notion",
         "openai",
-        "irs",
         "paychex",
         "paypal",
         "quickbooks",
@@ -129,50 +136,46 @@ BRAND_TOKENS = frozenset(
     }
 )
 
-# Utility incumbents with deep backlink profiles: two of them in the top 3 means
-# the SERP is defended, regardless of the composite vulnerability score.
-INCUMBENT_TOOLS = frozenset(
+FORUM_DOMAINS = frozenset(
     {
-        "calculator.net",
-        "omnicalculator.com",
-        "rapidtables.com",
-        "convertio.co",
-        "smallpdf.com",
-        "ilovepdf.com",
-        "zamzar.com",
-        "cloudconvert.com",
-        "jsonformatter.org",
-        "codebeautify.org",
-        "freeformatter.com",
-        "unitconverters.net",
-        "calculatorsoup.com",
-        "thecalculatorsite.com",
+        "reddit.com",
+        "quora.com",
+        "stackexchange.com",
+        "stackoverflow.com",
+        "medium.com",
+        "facebook.com",
+        "youtube.com",
+        "pinterest.com",
+        "linkedin.com",
+        "twitter.com",
+        "x.com",
+        "tiktok.com",
     }
 )
 
-# At-cost renewal estimates (Cloudflare/Porkbun, 2026). Verify at the registrar
-# before buying; RDAP proves availability, not price.
-TLD_PRICES_USD = {".com": 11.0, ".org": 12.0, ".io": 35.0, ".net": 12.0, ".co": 12.0}
-
-# Pay/wage synonyms and US state names collapse to one cluster key, so
-# "ny payroll calculator", "nys pay calculator" and "pay calculator ny" count
-# as ONE opportunity (they need one domain and one tool, not three).
-TOKEN_SYNONYMS = {
-    "payroll": "pay",
-    "pay": "pay",
-    "paycheck": "pay",
-    "wage": "pay",
-    "wages": "pay",
-    "salary": "pay",
-    "salaries": "pay",
-    "income": "pay",
-    "calc": "calculator",
-    "conv": "converter",
-    "gen": "generator",
-    "fmt": "formatter",
-    "chk": "checker",
-    "nys": "ny",
-}
+SPAM_TOKENS = frozenset(
+    {
+        "casino",
+        "slot",
+        "togel",
+        "sbobet",
+        "gacor",
+        "judi",
+        "poker",
+        "betting",
+        "viagra",
+        "cialis",
+        "porn",
+        "escort",
+        "replica",
+        "payday",
+        "pharmacy",
+        "seo services",
+        "backlink",
+        "crypto pump",
+        "cheap loans",
+    }
+)
 
 STATE_NAMES = {
     "alabama": "al",
@@ -226,6 +229,25 @@ STATE_NAMES = {
     "wisconsin": "wi",
     "wyoming": "wy",
 }
+STATE_CODES = set(STATE_NAMES.values()) | {"nyc", "usa"}
+STOPWORDS = frozenset({"and", "for", "the", "of", "to", "in", "with", "or", "a", "an", "my", "your"})
+
+TOKEN_SYNONYMS = {
+    "payroll": "pay",
+    "pay": "pay",
+    "paycheck": "pay",
+    "wage": "pay",
+    "wages": "pay",
+    "salary": "pay",
+    "salaries": "pay",
+    "income": "pay",
+    "calc": "calculator",
+    "conv": "converter",
+    "gen": "generator",
+    "fmt": "formatter",
+    "chk": "checker",
+    "nys": "ny",
+}
 
 TOOL_BRIEFS = {
     "calculator": "interactive calculator: inputs -> computed result, shareable via URL params",
@@ -240,96 +262,101 @@ TOOL_BRIEFS = {
     "counter": "counter: paste input -> live count, client-side only",
 }
 
-# ------------------------------------------------------------- EV assumptions
+# ---------------------------------------------------- realistic EV constants
 
-CTR_TOP3 = 0.22  # blended CTR for positions 1-3
-CTR_TAIL = 0.035  # blended CTR for positions 4-10
-AIO_CTR_FACTOR = 0.75  # AI Overview present: utility queries keep most clicks
-RPM_CPC_MULTIPLE = 12.0  # display RPM ~ CPC x 12 (1-2% ad CTR, $1 CPC -> ~$12 RPM)
-RPM_FLOOR_USD = 1.5
-RPM_CEIL_USD = 45.0
-DISCOUNT_RATE = 0.10  # annual, compounded monthly
-EXEC_FAILURE_PROB = 0.15  # never ships, never ranks, or gets filtered
-BUILD_HOURS = 6.0
-HOURLY_RATE_USD = 60.0
+BASE_CTR = 0.06  # blended rank 3-6, not #1
+AIO_CTR_FACTOR = 0.60  # AI Overview present
+PAID_HEAVY_FACTOR = 0.70  # 3+ paid blocks above organic
+ANSWER_BOX_FACTOR = 0.40  # Google answers it inline (native calculator)
+NON_COM_CTR_FACTOR = 0.85  # .org/.io commercial mismatch
+P_FAIL = 0.65  # most new EMDs never crack page 1
+RAMP_STEPS = ((1, 3, 0.05), (4, 6, 0.30), (7, 12, 0.75), (13, 36, 1.00))
+
+RPM_TIERS = {"affiliate_b2b": 35.0, "adsense_finance": 12.0, "adsterra_tier1": 3.0}
+
+GIANT_DR = 60.0  # DR >= 60 counts as a giant
+GIANT_RD = 5000.0
+BEATABLE_DR = 30.0
+BEATABLE_RD = 100.0
+MIN_WEAK_SCORE = 45
+CLUSTER_OVERLAP = 4
+
+TLD_PRICES_USD = {".com": 11.0, ".org": 12.0, ".io": 35.0, ".net": 12.0, ".co": 12.0}
+
+TWO_PART_SUFFIXES = frozenset({"co.uk", "com.au", "co.nz", "com.br", "co.in", "org.uk", "co.za"})
 
 
-# ---------------------------------------------------------------- pure model
+# ------------------------------------------------------------------ helpers
 
 
 def clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
-def cluster_key(keyword: str) -> str:
-    """One key per underlying opportunity (word order, pay synonyms, states)."""
-    tokens = {STATE_NAMES.get(word, TOKEN_SYNONYMS.get(word, word)) for word in keyword.split()}
-    return " ".join(sorted(tokens))
-
-
 def slugify(keyword: str) -> str:
     return re.sub(r"[^a-z0-9]", "", keyword.lower())
 
 
-def steady_state_ctr(kd: float, vuln_score: float, has_aio: bool) -> float:
-    """Monthly CTR at steady state from difficulty and measured SERP weakness.
-
-    Difficulty sets the prior probability of a top-3 slot; a beatable SERP
-    (forums ranking, no exact-title match) nudges it up. Deliberately
-    conservative: a new EMD is not assumed to outrank incumbents by default.
-    """
-    kd = clamp(kd, 0.0, 100.0)
-    vuln = clamp(vuln_score, 0.0, 100.0)
-    p_top3 = clamp(0.85 - 0.007 * kd + 0.003 * (vuln - 50.0), 0.05, 0.90)
-    ctr = p_top3 * CTR_TOP3 + (1.0 - p_top3) * CTR_TAIL
-    return ctr * AIO_CTR_FACTOR if has_aio else ctr
+def root_domain(host: str) -> str:
+    host = host.lower().removeprefix("www.").strip(".")
+    parts = host.split(".")
+    if len(parts) >= 3 and ".".join(parts[-2:]) in TWO_PART_SUFFIXES:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:]) if len(parts) >= 2 else host
 
 
-def ad_rpm(cpc: float, multiple: float = RPM_CPC_MULTIPLE) -> float:
-    return clamp(cpc * multiple, RPM_FLOOR_USD, RPM_CEIL_USD)
+def cluster_key(keyword: str) -> str:
+    tokens = {STATE_NAMES.get(word, TOKEN_SYNONYMS.get(word, word)) for word in keyword.split()}
+    return " ".join(sorted(tokens))
 
 
-def ramp_fraction(month: int, ramp_months: float) -> float:
-    """Linear share of steady-state traffic in `month` (1-based)."""
-    return clamp(month / max(ramp_months, 1.0), 0.0, 1.0)
+def monetization_for(cpc: float) -> str:
+    if cpc >= 8.0:
+        return "affiliate_b2b"
+    if cpc >= 2.0:
+        return "adsense_finance"
+    return "adsterra_tier1"
 
 
-def ramp_months_for(kd: float) -> float:
-    return clamp(3.0 + kd / 10.0, 3.0, 12.0)
+def ctr_for(*, base_ctr: float, aio: bool, paid_count: int, answer_box: bool, tld: str, scale: float = 1.0) -> float:
+    penalty = 1.0
+    if aio:
+        penalty *= AIO_CTR_FACTOR
+    if paid_count >= 3:
+        penalty *= PAID_HEAVY_FACTOR
+    if answer_box:
+        penalty *= ANSWER_BOX_FACTOR
+    if tld != ".com":
+        penalty *= NON_COM_CTR_FACTOR
+    return base_ctr * penalty * scale
+
+
+def ramp_fraction(month: int) -> float:
+    for low, high, share in RAMP_STEPS:
+        if low <= month <= high:
+            return share
+    return 1.0 if month > 36 else 0.0
 
 
 def project_months(
-    volume: float,
-    ctr: float,
-    rpm: float,
-    horizon: int,
-    domain_annual_usd: float,
-    maintenance_monthly_usd: float,
-    setup_cost_usd: float,
-    monthly_rate: float,
-    ramp_months: float,
-    affiliate_epc_usd: float,
-    affiliate_ctr: float,
+    *, volume: float, ctr: float, rpm: float, horizon: int, domain_annual_usd: float, setup_cost_usd: float
 ) -> list[dict[str, float]]:
-    rows: list[dict[str, float]] = []
+    monthly_revenue = volume * ctr * rpm / 1000.0
+    opex = domain_annual_usd / 12.0
     cumulative = -setup_cost_usd
+    rows: list[dict[str, float]] = []
     for month in range(1, horizon + 1):
-        clicks = volume * ctr * ramp_fraction(month, ramp_months)
-        revenue = clicks * (rpm / 1000.0 + affiliate_ctr * affiliate_epc_usd)
-        opex = domain_annual_usd / 12.0 + maintenance_monthly_usd
+        revenue = monthly_revenue * ramp_fraction(month)
         net = revenue - opex
         cumulative += net
-        discount = (1.0 + monthly_rate) ** month
         rows.append(
             {
                 "month": float(month),
-                "clicks": round(clicks, 1),
+                "clicks": round(volume * ctr * ramp_fraction(month), 1),
                 "revenue_usd": round(revenue, 2),
                 "opex_usd": round(opex, 2),
                 "net_usd": round(net, 2),
                 "cumulative_net_usd": round(cumulative, 2),
-                "pv_revenue_usd": round(revenue / discount, 2),
-                "pv_opex_usd": round(opex / discount, 2),
             }
         )
     return rows
@@ -339,82 +366,62 @@ def evaluate(
     *,
     volume: float,
     cpc: float,
-    kd: float,
-    vuln_score: float,
-    has_aio: bool,
+    aio: bool,
+    paid_count: int,
+    answer_box: bool,
+    tld: str,
     domain_annual_usd: float,
+    setup_cost_usd: float,
+    base_ctr: float,
+    p_fail: float,
+    rpm_tiers: dict[str, float],
     horizon: int = 36,
-    setup_cost_usd: float = BUILD_HOURS * HOURLY_RATE_USD,
-    maintenance_monthly_usd: float = 0.0,
-    discount_rate: float = DISCOUNT_RATE,
-    p_fail: float = EXEC_FAILURE_PROB,
     ctr_scale: float = 1.0,
     rpm_scale: float = 1.0,
-    affiliate_epc_usd: float = 0.0,
-    affiliate_ctr: float = 0.0,
 ) -> dict[str, Any]:
-    """Expected NPV, ROI multiple, breakeven month and the projection table."""
-    ctr = steady_state_ctr(kd, vuln_score, has_aio) * ctr_scale
-    rpm = ad_rpm(cpc) * rpm_scale
+    tier = monetization_for(cpc)
+    rpm = rpm_tiers[tier] * rpm_scale
+    ctr = ctr_for(base_ctr=base_ctr, aio=aio, paid_count=paid_count, answer_box=answer_box, tld=tld, scale=ctr_scale)
     rows = project_months(
         volume=volume,
         ctr=ctr,
         rpm=rpm,
         horizon=horizon,
         domain_annual_usd=domain_annual_usd,
-        maintenance_monthly_usd=maintenance_monthly_usd,
         setup_cost_usd=setup_cost_usd,
-        monthly_rate=(1.0 + discount_rate) ** (1.0 / 12.0) - 1.0,
-        ramp_months=ramp_months_for(kd),
-        affiliate_epc_usd=affiliate_epc_usd,
-        affiliate_ctr=affiliate_ctr,
     )
-    pv_revenue = sum(r["pv_revenue_usd"] for r in rows)
-    pv_opex = sum(r["pv_opex_usd"] for r in rows)
-    pv_margin = pv_revenue - pv_opex
-    ev = (1.0 - p_fail) * pv_margin - setup_cost_usd
-    breakeven = next((int(r["month"]) for r in rows if r["cumulative_net_usd"] >= 0), None)
+    gross = sum(row["revenue_usd"] for row in rows)
+    opex = sum(row["opex_usd"] for row in rows)
+    ev = (1.0 - p_fail) * (gross - opex) - setup_cost_usd
+    breakeven = next((int(row["month"]) for row in rows if row["cumulative_net_usd"] >= 0), None)
     return {
-        "ctr": round(ctr, 4),
+        "monetization": tier,
         "rpm_usd": round(rpm, 2),
-        "steady_clicks": round(volume * ctr, 1),
-        "steady_revenue_usd": round(volume * ctr * rpm / 1000.0, 2),
-        "pv_revenue_usd": round(pv_revenue, 2),
-        "pv_opex_usd": round(pv_opex, 2),
-        "npv_if_success_usd": round(pv_margin - setup_cost_usd, 2),
+        "ctr": round(ctr, 4),
+        "monthly_clicks": round(volume * ctr, 1),
+        "monthly_revenue_usd": round(volume * ctr * rpm / 1000.0, 2),
+        "gross_36m_usd": round(gross, 2),
         "ev_usd": round(ev, 2),
         "roi_multiple": round(ev / setup_cost_usd, 2) if setup_cost_usd > 0 else 0.0,
         "breakeven_month": breakeven,
-        "cumulative_net_usd": rows[-1]["cumulative_net_usd"] if rows else 0.0,
         "projection": rows,
     }
 
 
-def qualifies(
-    keyword: str,
-    *,
-    volume: float,
-    kd: float | None,
-    cpc: float,
-    min_volume: float,
-    max_kd: float,
-    min_cpc: float,
-) -> tuple[bool, str]:
+def qualifies(keyword: str, *, volume: float, cpc: float, min_volume: float, min_cpc: float) -> tuple[bool, str]:
     words = keyword.split()
     if not 2 <= len(words) <= 3:
         return False, "not 2-3 words"
-    if not any(word in UTILITY_MODIFIERS for word in words):
-        return False, "no utility modifier"
+    if words[-1] not in UTILITY_MODIFIERS:
+        return False, "utility modifier must be the last word"
+    if any(word in STOPWORDS for word in words):
+        return False, "stopword phrasing"
     if any(word in BRAND_TOKENS for word in words):
         return False, "brand/trademark token"
     if len(slugify(keyword)) > 22:
         return False, "slug too long for an EMD"
-    if kd is None:
-        return False, "no difficulty data"
     if volume < min_volume:
         return False, f"volume {volume:.0f} < {min_volume:.0f}"
-    if kd > max_kd:
-        return False, f"kd {kd:.0f} > {max_kd:.0f}"
     if cpc < min_cpc:
         return False, f"cpc {cpc:.2f} < {min_cpc:.2f}"
     return True, ""
@@ -427,16 +434,40 @@ def tool_brief(keyword: str) -> str:
     return "single-purpose utility tool"
 
 
-# -------------------------------------------------------------- availability
+def programmatic_potential(keyword: str) -> str:
+    words = set(keyword.split())
+    if words & STATE_CODES or words & set(STATE_NAMES):
+        return "high: state pages"
+    if re.search(r"\b20\d{2}\b", keyword):
+        return "high: year pages"
+    if len(words & {"hourly", "weekly", "monthly", "bonus", "overtime", "salary"}) >= 2:
+        return "medium: pay variants"
+    return "low"
 
-Opener = Callable[..., Any]
+
+def seasonality(monthly: list[dict[str, Any]]) -> dict[str, Any]:
+    pairs = [
+        (int(item.get("month") or 0), int(item.get("search_volume") or 0))
+        for item in monthly
+        if item.get("search_volume") is not None
+    ]
+    values = [value for _month, value in pairs]
+    if len(values) < 6 or max(values) <= 0:
+        return {"ratio": 1.0, "peak_month": None, "launch_month": None, "seasonal": False}
+    average = sum(values) / len(values)
+    peak_month = pairs[values.index(max(values))][0] or None
+    ratio = round(max(values) / average, 2) if average else 1.0
+    launch = ((peak_month - 3) % 12) + 1 if peak_month else None
+    return {"ratio": ratio, "peak_month": peak_month, "launch_month": launch, "seasonal": ratio >= 2.5}
 
 
-def rdap_status(domain: str, *, opener: Opener = urllib.request.urlopen, timeout: float = 12.0) -> str:
-    """available | taken | unknown, via rdap.org (free, no registrar key)."""
+# ------------------------------------------------------------- availability
+
+
+def rdap_status(domain: str, *, opener: Callable[..., Any] = urllib.request.urlopen, timeout: float = 12.0) -> str:
     request = urllib.request.Request(
         f"https://rdap.org/domain/{domain}",
-        headers={"Accept": "application/rdap+json", "User-Agent": "saas-factory-emd-hunter/1.0"},
+        headers={"Accept": "application/rdap+json", "User-Agent": "saas-factory-emd-hunter/1.1"},
     )
     for attempt in (0, 1):
         try:
@@ -458,24 +489,248 @@ def rdap_status(domain: str, *, opener: Opener = urllib.request.urlopen, timeout
     return "unknown"
 
 
-def find_available_domain(
+PorkbunTransport = Callable[[str, str], dict[str, Any]]
+
+
+def _porkbun_transport(url: str, body: str) -> dict[str, Any]:
+    request = urllib.request.Request(
+        url, data=body.encode(), method="POST", headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        payload = json.loads(response.read().decode())
+        return payload if isinstance(payload, dict) else {}
+
+
+def porkbun_check(domain: str, *, transport: PorkbunTransport | None = None) -> dict[str, Any] | None:
+    key = os.environ.get("PORKBUN_API_KEY", "")
+    secret = os.environ.get("PORKBUN_SECRET_KEY", "")
+    if not key or not secret:
+        return None
+    body = json.dumps({"apikey": key, "secretapikey": secret})
+    try:
+        data = (transport or _porkbun_transport)(
+            f"https://api.porkbun.com/api/json/v3/domain/checkDomain/{domain}", body
+        )
+    except Exception:
+        return None
+    response = data.get("response") or {}
+    try:
+        price = float(str(response.get("price") or 0).replace("$", ""))
+    except ValueError:
+        price = 0.0
+    return {
+        "available": response.get("avail") == "yes",
+        "premium": response.get("premium") == "yes",
+        "price": price,
+    }
+
+
+def find_domain(
     slug: str,
     tlds: list[str],
     *,
-    opener: Opener = urllib.request.urlopen,
+    max_price: float,
+    opener: Callable[..., Any] = urllib.request.urlopen,
+    porkbun_transport: PorkbunTransport | None = None,
     pause: float = 0.4,
-) -> tuple[str, str, str]:
-    """Returns (domain, status, tld). Stops at the first available TLD."""
+) -> dict[str, Any]:
     statuses: list[str] = []
     for tld in tlds:
         domain = f"{slug}{tld}"
+        checked = porkbun_check(domain, transport=porkbun_transport)
+        if checked is not None:
+            if checked["premium"]:
+                statuses.append("premium")
+                continue
+            if not checked["available"]:
+                statuses.append("taken")
+                continue
+            if checked["price"] > max_price:
+                statuses.append("over_budget")
+                continue
+            return {
+                "domain": domain,
+                "status": "available",
+                "tld": tld,
+                "price": checked["price"],
+                "price_source": "porkbun",
+                "premium": False,
+            }
         status = rdap_status(domain, opener=opener)
-        statuses.append(status)
         time.sleep(pause)
         if status == "available":
-            return domain, status, tld
-    # Fail closed: a rate-limited/5xx RDAP answer proves nothing about ownership.
-    return f"{slug}{tlds[0]}", ("unknown" if "unknown" in statuses else "taken"), tlds[0]
+            price = TLD_PRICES_USD.get(tld, 15.0)
+            if price > max_price:
+                statuses.append("over_budget")
+                continue
+            return {
+                "domain": domain,
+                "status": "available",
+                "tld": tld,
+                "price": price,
+                "price_source": "estimate",
+                "premium": False,
+            }
+        statuses.append(status)
+    status = "premium" if "premium" in statuses else ("unknown" if "unknown" in statuses else "taken")
+    return {
+        "domain": f"{slug}{tlds[0]}",
+        "status": status,
+        "tld": tlds[0],
+        "price": 0.0,
+        "price_source": "none",
+        "premium": status == "premium",
+    }
+
+
+def wayback_check(
+    domain: str, *, opener: Callable[..., Any] = urllib.request.urlopen, timeout: float = 12.0
+) -> dict[str, Any]:
+    url = f"https://web.archive.org/cdx/search/cdx?url={domain}&output=json&limit=50&fl=original&collapse=urlkey"
+    request = urllib.request.Request(url, headers={"User-Agent": "saas-factory-emd-hunter/1.1"})
+    try:
+        with opener(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", "replace")
+    except Exception:
+        return {"captures": 0, "spam_hits": [], "status": "unknown"}
+    try:
+        rows = json.loads(raw) if raw.strip() else []
+    except json.JSONDecodeError:
+        return {"captures": 0, "spam_hits": [], "status": "unknown"}
+    urls = [row[0].lower() for row in rows[1:] if row]
+    hits = sorted({token for token in SPAM_TOKENS for value in urls if token in value})
+    return {"captures": len(urls), "spam_hits": hits, "status": "ok"}
+
+
+# ---------------------------------------------------------------- SERP maths
+
+
+def analyze_serp(items: list[dict[str, Any]], keyword: str) -> dict[str, Any]:
+    organic = [item for item in items if str(item.get("type")) == "organic"][:10]
+    tokens = tokenize(keyword)
+    domains: list[str] = []
+    urls: list[str] = []
+    titles: list[str] = []
+    for item in organic:
+        # Keep the lists parallel: a Google redirect result without a resolved
+        # publisher still occupies its SERP slot.
+        domains.append(item_domain(item))
+        url = str(item.get("url") or "").split("?")[0].rstrip("/").lower()
+        if url:
+            urls.append(url)
+        titles.append(str(item.get("title") or ""))
+    title_match = (
+        sum(1 for title in titles if tokens and tokens.issubset(tokenize(title))) / len(titles) if titles else 0.0
+    )
+    unoptimized = [bool(tokens) and not tokens.issubset(tokenize(title)) for title in titles]
+    return {
+        "domains": domains,
+        "urls": urls,
+        "titles": titles,
+        "title_match_rate": title_match,
+        "unoptimized": unoptimized,
+        "forum_count": sum(1 for domain in domains if any(forum in domain for forum in FORUM_DOMAINS)),
+        "aio": any(str(item.get("type")) == "ai_overview" for item in items),
+        "answer_box": any(str(item.get("type")) == "answer_box" for item in items),
+        "paid_count": sum(1 for item in items if str(item.get("type")) == "paid"),
+        "organic_count": len(organic),
+    }
+
+
+def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, float]]) -> dict[str, Any]:
+    giant_count = 0
+    beatable_count = 0
+    for index, domain in enumerate(analysis["domains"]):
+        if not domain:
+            continue
+        root = root_domain(domain)
+        row = authority.get(root, {})
+        dr = float(row.get("dr", 0.0))
+        rd = float(row.get("rd", 0.0))
+        if dr >= GIANT_DR or rd >= GIANT_RD:
+            giant_count += 1
+        is_forum = any(forum in root for forum in FORUM_DOMAINS)
+        unoptimized = analysis["unoptimized"][index] if index < len(analysis["unoptimized"]) else False
+        if is_forum or rd < BEATABLE_RD or dr < BEATABLE_DR or unoptimized:
+            beatable_count += 1
+    organic = max(sum(1 for value in analysis["domains"] if value), 1)
+    score = (
+        50.0 * (beatable_count / organic)
+        + 20.0 * (1.0 - analysis["title_match_rate"])
+        + 10.0 * (1.0 if analysis["forum_count"] else 0.0)
+        + 10.0 * (0.0 if analysis["aio"] else 1.0)
+        + 10.0 * (0.0 if analysis["answer_box"] else 1.0)
+        - 10.0 * (1.0 if analysis["paid_count"] >= 3 else 0.0)
+    )
+    if giant_count >= 6:
+        score *= 0.4
+    elif giant_count >= 4:
+        score *= 0.7
+    return {
+        "weak_score": round(clamp(score, 0.0, 100.0), 1),
+        "giant_count": giant_count,
+        "beatable_count": beatable_count,
+    }
+
+
+def dedupe_volume_buckets(candidates: list[Candidate], overlap: float = 0.6) -> list[Candidate]:
+    """Google Ads returns one bucket for close variants; keep the cleanest phrasing."""
+    def normalized(keyword: str) -> set[str]:
+        return {word.rstrip("s") for word in keyword.split()}
+
+    kept: list[Candidate] = []
+    for candidate in sorted(candidates, key=lambda item: (len(item.keyword.split()), len(item.slug), -item.volume)):
+        tokens = normalized(candidate.keyword)
+        duplicate = False
+        for existing in kept:
+            if round(existing.volume) != round(candidate.volume):
+                continue
+            other = normalized(existing.keyword)
+            union = tokens | other
+            if union and len(tokens & other) / len(union) >= overlap:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(candidate)
+    return kept
+
+
+def apply_clusters(candidates: list[Candidate], min_overlap: int = CLUSTER_OVERLAP) -> dict[int, str]:
+    """Merges SERP-overlap groups; returns {id(duplicate): representative keyword}."""
+    duplicates: dict[int, str] = {}
+    for group in cluster_by_overlap(candidates, min_overlap):
+        representative = max(group, key=lambda candidate: (candidate.volume, candidate.cpc))
+        representative.cluster = cluster_key(representative.keyword)
+        representative.cluster_size = len(group)
+        representative.volume = max(candidate.volume for candidate in group)
+        for member in group:
+            member.cluster = representative.cluster
+            member.cluster_size = len(group)
+            if member is not representative:
+                duplicates[id(member)] = representative.keyword
+    return duplicates
+
+
+def cluster_by_overlap(candidates: list[Candidate], min_overlap: int = CLUSTER_OVERLAP) -> list[list[Candidate]]:
+    parent = list(range(len(candidates)))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for i in range(len(candidates)):
+        for j in range(i + 1, len(candidates)):
+            # Google often returns redirect URLs (google.com/goto?...) that share
+            # no path, so the stable identity is the publisher domain set.
+            shared = len(set(candidates[i].top_domain_list) & set(candidates[j].top_domain_list))
+            if shared >= min_overlap:
+                parent[find(i)] = find(j)
+    groups: dict[int, list[Candidate]] = {}
+    for index, candidate in enumerate(candidates):
+        groups.setdefault(find(index), []).append(candidate)
+    return list(groups.values())
 
 
 # ------------------------------------------------------------------ candidate
@@ -485,197 +740,165 @@ def find_available_domain(
 class Candidate:
     keyword: str
     volume: float
-    kd: float
     cpc: float
-    slug: str = ""
+    slug: str
+    monthly_searches: list[dict[str, Any]] = field(default_factory=list)
     domain: str = ""
     tld: str = ""
     domain_status: str = "unchecked"
     domain_price_usd: float = 0.0
-    vuln_score: float = 50.0
-    has_aio: bool = False
+    price_source: str = ""
+    premium: bool = False
     serp_evidence: bool = False
-    incumbent_hits: int = 0
+    top_urls: list[str] = field(default_factory=list)
+    top_domain_list: list[str] = field(default_factory=list)
+    top_titles: list[str] = field(default_factory=list)
+    unoptimized_flags: list[bool] = field(default_factory=list)
     top_domains: str = ""
+    weak_score: float = 0.0
+    giant_count: int = 0
+    beatable_count: int = 0
+    title_match_rate: float = 0.0
+    aio: bool = False
+    answer_box: bool = False
+    paid_count: int = 0
+    forum_count: int = 0
+    wayback_captures: int = 0
+    wayback_spam: list[str] = field(default_factory=list)
+    wayback_status: str = ""
+    monetization: str = ""
+    rpm_usd: float = 0.0
+    ctr: float = 0.0
+    monthly_clicks: float = 0.0
+    monthly_revenue_usd: float = 0.0
+    gross_36m_usd: float = 0.0
     ev_usd: float = 0.0
     ev_low_usd: float = 0.0
     ev_high_usd: float = 0.0
     roi_multiple: float = 0.0
     ev_per_build_hour: float = 0.0
     breakeven_month: int | None = None
-    steady_revenue_usd: float = 0.0
-    net_12m_usd: float = 0.0
-    net_24m_usd: float = 0.0
-    net_36m_usd: float = 0.0
+    projection: list[dict[str, float]] = field(default_factory=list)
+    seasonality_ratio: float = 1.0
+    peak_month: int | None = None
+    launch_month: int | None = None
+    seasonal: bool = False
+    programmatic: str = "low"
+    cluster: str = ""
+    cluster_size: int = 1
     decision: str = "SKIP"
     reason: str = ""
-    cluster: str = ""
     tool_type: str = ""
 
 
-def score_candidate(candidate: Candidate, args: argparse.Namespace) -> Candidate:
+def score_candidate(
+    candidate: Candidate, args: argparse.Namespace, *, base_ctr: float, p_fail: float, rpm_tiers: dict[str, float]
+) -> Candidate:
     setup_cost = args.build_hours * args.hourly_rate + candidate.domain_price_usd
-    base = evaluate(
+    common = dict(
         volume=candidate.volume,
         cpc=candidate.cpc,
-        kd=candidate.kd,
-        vuln_score=candidate.vuln_score,
-        has_aio=candidate.has_aio,
+        aio=candidate.aio,
+        paid_count=candidate.paid_count,
+        answer_box=candidate.answer_box,
+        tld=candidate.tld,
         domain_annual_usd=candidate.domain_price_usd,
-        horizon=args.horizon,
         setup_cost_usd=setup_cost,
-        maintenance_monthly_usd=args.maintenance_monthly,
-        discount_rate=args.discount_rate,
-        p_fail=args.p_fail,
-    )
-    low = evaluate(
-        volume=candidate.volume,
-        cpc=candidate.cpc,
-        kd=candidate.kd,
-        vuln_score=candidate.vuln_score,
-        has_aio=candidate.has_aio,
-        domain_annual_usd=candidate.domain_price_usd,
+        base_ctr=base_ctr,
+        p_fail=p_fail,
+        rpm_tiers=rpm_tiers,
         horizon=args.horizon,
-        setup_cost_usd=setup_cost,
-        maintenance_monthly_usd=args.maintenance_monthly,
-        discount_rate=args.discount_rate,
-        p_fail=args.p_fail,
-        ctr_scale=0.6,
-        rpm_scale=0.6,
     )
-    high = evaluate(
-        volume=candidate.volume,
-        cpc=candidate.cpc,
-        kd=candidate.kd,
-        vuln_score=candidate.vuln_score,
-        has_aio=candidate.has_aio,
-        domain_annual_usd=candidate.domain_price_usd,
-        horizon=args.horizon,
-        setup_cost_usd=setup_cost,
-        maintenance_monthly_usd=args.maintenance_monthly,
-        discount_rate=args.discount_rate,
-        p_fail=args.p_fail,
-        ctr_scale=1.3,
-        rpm_scale=1.4,
-    )
-    projection = base["projection"]
+    base = evaluate(**common)
+    low = evaluate(**common, ctr_scale=0.6, rpm_scale=0.6)
+    high = evaluate(**common, ctr_scale=1.3, rpm_scale=1.4)
+    candidate.monetization = base["monetization"]
+    candidate.rpm_usd = base["rpm_usd"]
+    candidate.ctr = base["ctr"]
+    candidate.monthly_clicks = base["monthly_clicks"]
+    candidate.monthly_revenue_usd = base["monthly_revenue_usd"]
+    candidate.gross_36m_usd = base["gross_36m_usd"]
     candidate.ev_usd = base["ev_usd"]
     candidate.ev_low_usd = low["ev_usd"]
     candidate.ev_high_usd = high["ev_usd"]
     candidate.roi_multiple = base["roi_multiple"]
     candidate.ev_per_build_hour = round(base["ev_usd"] / args.build_hours, 2) if args.build_hours else 0.0
     candidate.breakeven_month = base["breakeven_month"]
-    candidate.steady_revenue_usd = base["steady_revenue_usd"]
-    candidate.net_12m_usd = next((r["cumulative_net_usd"] for r in projection if r["month"] == 12), 0.0)
-    candidate.net_24m_usd = next((r["cumulative_net_usd"] for r in projection if r["month"] == 24), 0.0)
-    candidate.net_36m_usd = projection[-1]["cumulative_net_usd"] if projection else 0.0
+    candidate.projection = base["projection"]
     candidate.tool_type = tool_brief(candidate.keyword)
 
     if candidate.domain_status != "available":
-        candidate.decision = "SKIP"
-        candidate.reason = f"domain {candidate.domain_status}"
-    elif candidate.ev_usd <= 0:
-        candidate.decision = "SKIP"
-        candidate.reason = "negative EV at base assumptions"
+        candidate.decision, candidate.reason = "SKIP", f"domain {candidate.domain_status}"
+    elif candidate.premium:
+        candidate.decision, candidate.reason = "SKIP", "premium domain"
+    elif candidate.wayback_spam:
+        candidate.decision, candidate.reason = "SKIP", f"wayback spam: {', '.join(candidate.wayback_spam[:3])}"
     elif not candidate.serp_evidence:
+        candidate.decision, candidate.reason = "WATCH", "no SERP evidence (rerun with --serp-mode live)"
+    elif candidate.giant_count >= 8:
+        candidate.decision, candidate.reason = "SKIP", f"{candidate.giant_count}/10 giants hold the SERP"
+    elif candidate.weak_score < args.min_weak_score:
         candidate.decision = "WATCH"
-        candidate.reason = "no SERP evidence (rerun with --serp-mode live)"
-    elif candidate.vuln_score < 40:
-        candidate.decision = "WATCH"
-        candidate.reason = f"title-optimized SERP (vulnerability {candidate.vuln_score:.0f}/100)"
-    elif candidate.incumbent_hits >= 2:
-        candidate.decision = "WATCH"
-        candidate.reason = "incumbent utility tools hold the top 3"
+        candidate.reason = f"weak score {candidate.weak_score:.0f} < {args.min_weak_score}"
+    elif candidate.ev_usd <= 0:
+        candidate.decision, candidate.reason = "SKIP", "negative EV at 65% failure"
+    elif candidate.roi_multiple < args.min_roi:
+        candidate.decision = "SKIP"
+        candidate.reason = f"ROI {candidate.roi_multiple:.1f}x < {args.min_roi:.1f}x floor"
     else:
-        candidate.decision = "BUILD"
-        candidate.reason = "available EMD, beatable SERP, positive EV"
+        candidate.decision, candidate.reason = "BUILD", "beatable SERP, positive risk-adjusted EV"
     return candidate
 
 
-# ---------------------------------------------------------------------- main
+# ---------------------------------------------------------------------- fetch
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Hunt exact-match utility domains and rank them by expected value.")
-    parser.add_argument(
-        "--seeds", default="", help="Comma-separated seed keywords (default: built-in utility seed set)."
-    )
-    parser.add_argument("--limit", type=int, default=500, help="Max Labs rows to pull.")
-    parser.add_argument("--exact", action="store_true", help="Also run per-seed keyword_suggestions (bills per seed).")
-    parser.add_argument("--min-volume", type=float, default=300.0)
-    parser.add_argument("--max-kd", type=float, default=35.0)
-    parser.add_argument("--min-cpc", type=float, default=0.2)
-    parser.add_argument("--tlds", default=".com,.org,.io")
-    parser.add_argument("--max-domains", type=int, default=25, help="Cap RDAP + SERP checks.")
-    parser.add_argument("--serp-mode", choices=("live", "queue", "off"), default="live")
-    parser.add_argument("--serp-wait", type=int, default=300, help="Seconds to wait in queue mode.")
-    parser.add_argument("--horizon", type=int, default=36, help="Months to project.")
-    parser.add_argument("--build-hours", type=float, default=BUILD_HOURS)
-    parser.add_argument("--hourly-rate", type=float, default=HOURLY_RATE_USD)
-    parser.add_argument("--maintenance-monthly", type=float, default=0.0)
-    parser.add_argument("--discount-rate", type=float, default=DISCOUNT_RATE)
-    parser.add_argument("--p-fail", type=float, default=EXEC_FAILURE_PROB)
-    parser.add_argument("--top", type=int, default=10)
-    parser.add_argument("--out", default="~/.seo_fleet/emd_hunter")
-    parser.add_argument("--dry-run", action="store_true", help="Print the plan and cost estimate, touch nothing.")
-    return parser.parse_args(argv)
+def load_calibration(path: str) -> dict[str, Any]:
+    candidates = [Path(path)] if path else [Path.home() / ".seo_fleet" / "emd_hunter" / "calibration.json"]
+    for candidate in candidates:
+        if candidate.is_file():
+            try:
+                payload = json.loads(candidate.read_text(encoding="utf-8"))
+                return payload if isinstance(payload, dict) else {}
+            except json.JSONDecodeError:
+                return {}
+    return {}
 
 
-def seeds_from(args: argparse.Namespace) -> list[str]:
-    if args.seeds.strip():
-        return [seed.strip() for seed in args.seeds.split(",") if seed.strip()]
-    return list(DEFAULT_SEEDS)
-
-
-def fetch_candidates(
-    client: DataForSEOClient, seeds: list[str], args: argparse.Namespace
-) -> tuple[list[Candidate], list[str]]:
-    # keyword_ideas batches up to 200 seeds in one request; keyword_suggestions
-    # is exact-match and bills one request per seed, so it is opt-in.
-    # include_serp_info=False: full per-keyword SERP payloads make the Labs call
-    # slow and expensive; stage 4 fetches SERP only for available finalists.
+def fetch_rows(client: DataForSEOClient, seeds: list[str], args: argparse.Namespace) -> list[dict[str, Any]]:
     rows = client.keyword_ideas(seeds, limit=args.limit, min_volume=args.min_volume, include_serp_info=False)
     if args.exact:
         rows += client.keyword_suggestions(seeds, limit=args.limit, min_volume=args.min_volume, include_serp_info=False)
-    candidates: dict[str, Candidate] = {}
-    rejected: list[str] = []
+    return rows
+
+
+def build_candidates(rows: list[dict[str, Any]], args: argparse.Namespace) -> list[Candidate]:
+    found: dict[str, Candidate] = {}
     for row in rows:
         keyword = str(row.get("keyword") or "").strip().lower()
-        if not keyword or keyword in candidates:
+        if not keyword or keyword in found:
             continue
         volume = float(row.get("volume") or 0)
-        raw_kd = row.get("difficulty")
-        kd = float(raw_kd) if raw_kd is not None else None
         cpc = float(row.get("cpc") or 0)
-        ok, reason = qualifies(
-            keyword,
-            volume=volume,
-            kd=kd,
-            cpc=cpc,
-            min_volume=args.min_volume,
-            max_kd=args.max_kd,
-            min_cpc=args.min_cpc,
-        )
+        ok, _reason = qualifies(keyword, volume=volume, cpc=cpc, min_volume=args.min_volume, min_cpc=args.min_cpc)
         if not ok:
-            rejected.append(f"{keyword}: {reason}")
             continue
-        candidates[keyword] = Candidate(keyword=keyword, volume=volume, kd=kd, cpc=cpc, slug=slugify(keyword))
-    ranked = sorted(candidates.values(), key=lambda c: c.volume * c.cpc / (c.kd + 1.0), reverse=True)
-    return ranked, rejected
+        found[keyword] = Candidate(
+            keyword=keyword,
+            volume=volume,
+            cpc=cpc,
+            slug=slugify(keyword),
+            monthly_searches=list(row.get("monthly_searches") or []),
+        )
+    return list(found.values())
 
 
 def verify_exact_volumes(
     client: DataForSEOClient, candidates: list[Candidate], args: argparse.Namespace
 ) -> list[Candidate]:
-    """Replace Labs cluster volumes with exact-phrase Google Ads volumes.
-
-    Labs suggestions report the *cluster* volume, so "pdf pdf converter" claims
-    the same 246k as "pdf converter". Only the exact phrase can rank for an EMD;
-    unresolved or below-floor phrases are dropped instead of trusted.
-    """
     if not candidates:
         return []
-    volumes = client.keyword_search_volume_live([c.keyword for c in candidates])
+    volumes = client.keyword_search_volume_live([candidate.keyword for candidate in candidates])
     verified: list[Candidate] = []
     for candidate in candidates:
         volume = volumes.get(candidate.keyword)
@@ -686,118 +909,148 @@ def verify_exact_volumes(
     return verified
 
 
-def check_domains(candidates: list[Candidate], args: argparse.Namespace) -> None:
-    tlds = [tld if tld.startswith(".") else f".{tld}" for tld in args.tlds.split(",") if tld.strip()]
-    for candidate in candidates:
-        domain, status, tld = find_available_domain(candidate.slug, tlds)
-        candidate.domain, candidate.domain_status, candidate.tld = domain, status, tld
-        candidate.domain_price_usd = TLD_PRICES_USD.get(tld, 15.0)
-
-
 def attach_serp(client: DataForSEOClient, candidates: list[Candidate], args: argparse.Namespace) -> None:
-    available = [c for c in candidates if c.domain_status == "available"]
-    if not available or args.serp_mode == "off":
+    if not candidates or args.serp_mode == "off":
         return
-    keywords = [c.keyword for c in available]
+    keywords = [candidate.keyword for candidate in candidates]
     if args.serp_mode == "queue":
         response = client.post_serp_tasks(keywords, depth=10, tag="emd-hunter")
         task_ids = {str(task.get("id", "")) for task in response.get("tasks") or []}
         deadline = time.time() + args.serp_wait
-        fetched: list[dict[str, Any]] = []
-        seen: set[str] = set()
+        fetched: dict[str, list[dict[str, Any]]] = {}
         while time.time() < deadline:
             for entry in client.collect_ready_tasks(allowed_task_ids=task_ids, expected_tag="emd-hunter"):
                 keyword = str(entry.get("keyword") or "")
-                if keyword and keyword not in seen:
-                    seen.add(keyword)
-                    fetched.append(entry)
-            if len(seen) >= len(keywords):
+                if keyword and keyword not in fetched:
+                    fetched[keyword] = list(entry.get("items") or [])
+            if len(fetched) >= len(keywords):
                 break
             time.sleep(15)
-        scored = DataForSEOClient.score_fetched_results(fetched)
+        results = fetched
     else:
-        fetched = []
+        results = {}
         for keyword in keywords:
-            fetched.extend(client.fetch_serp_live(keyword, depth=10))
-        scored = DataForSEOClient.score_fetched_results(fetched)
+            entries = client.fetch_serp_live(keyword, depth=10, advanced=True)
+            items: list[dict[str, Any]] = []
+            for entry in entries:
+                items.extend(entry.get("items") or [])
+            results[keyword] = items
 
-    by_keyword = {row["keyword"]: row for row in scored}
-    for candidate in available:
-        row = by_keyword.get(candidate.keyword)
-        if not row:
+    for candidate in candidates:
+        items = results.get(candidate.keyword) or []
+        if not items:
             continue
+        analysis = analyze_serp(items, candidate.keyword)
         candidate.serp_evidence = True
-        candidate.vuln_score = float(row["vulnerability"]["score"])
-        candidate.has_aio = bool(row["features"]["ai_overview"])
-        top3 = [str(item.get("domain") or "") for item in row["top_10"][:3]]
-        candidate.incumbent_hits = sum(1 for domain in top3 if domain in INCUMBENT_TOOLS)
-        candidate.top_domains = ", ".join(
-            str(item.get("domain") or "") for item in row["top_10"][:3] if item.get("domain")
-        )
+        candidate.top_urls = analysis["urls"]
+        candidate.top_domain_list = analysis["domains"]
+        candidate.top_titles = analysis["titles"]
+        candidate.unoptimized_flags = analysis["unoptimized"]
+        candidate.title_match_rate = round(analysis["title_match_rate"], 3)
+        candidate.aio = analysis["aio"]
+        candidate.answer_box = analysis["answer_box"]
+        candidate.paid_count = analysis["paid_count"]
+        candidate.forum_count = analysis["forum_count"]
+        candidate.top_domains = ", ".join(analysis["domains"][:3])
+
+
+def attach_authority(client: DataForSEOClient, candidates: list[Candidate]) -> dict[str, dict[str, float]]:
+    roots: set[str] = set()
+    for candidate in candidates:
+        for domain in candidate.top_domain_list:
+            if domain:
+                roots.add(root_domain(domain))
+    if not roots:
+        return {}
+    ranks = client.bulk_ranks(sorted(roots))
+    referring = client.bulk_referring_domains(sorted(roots))
+    spam = client.bulk_spam_score(sorted(roots))
+    authority: dict[str, dict[str, float]] = {}
+    for root in roots:
+        authority[root] = {
+            "dr": round(ranks.get(root, 0.0) / 10.0, 1),
+            "rd": referring.get(root, 0.0),
+            "spam": spam.get(root, 0.0),
+        }
+    return authority
+
+
+def apply_authority(candidate: Candidate, authority: dict[str, dict[str, float]]) -> None:
+    if not candidate.serp_evidence:
+        return
+    analysis = {
+        "domains": candidate.top_domain_list,
+        "titles": candidate.top_titles,
+        "unoptimized": candidate.unoptimized_flags,
+        "title_match_rate": candidate.title_match_rate,
+        "forum_count": candidate.forum_count,
+        "aio": candidate.aio,
+        "answer_box": candidate.answer_box,
+        "paid_count": candidate.paid_count,
+        "organic_count": max(len(candidate.top_urls), 1),
+    }
+    scored = weak_serp_score(analysis, authority)
+    candidate.weak_score = scored["weak_score"]
+    candidate.giant_count = scored["giant_count"]
+    candidate.beatable_count = scored["beatable_count"]
 
 
 def print_plan(seeds: list[str], args: argparse.Namespace) -> None:
     print(f"Seeds: {len(seeds)} -> 1 batched Labs keyword_ideas call (~$0.07 at limit 500)")
-    if args.exact:
-        print(f"  + {min(len(seeds), 10)} keyword_suggestions calls (~$0.0125 each)")
     print("Exact-phrase volume: 1 Keywords Data batch (~$0.075 per 1,000 keywords)")
-    print(f"RDAP availability checks: <= {args.max_domains} domains (free, rate-limited)")
-    if args.serp_mode == "off":
-        print("SERP weakness: OFF (ranking on volume/KD/CPC only, confidence LOW)")
+    print(f"Registrar: {'Porkbun API' if os.environ.get('PORKBUN_API_KEY') else 'RDAP (free) + price estimate'}")
+    if args.cheap_pass:
+        print("Cheap pass: stop after availability/pricing (no SERP, no authority, no EV).")
     else:
-        cost = estimate_serp_cost(args.max_domains, "live" if args.serp_mode == "live" else "queue")
-        print(f"SERP weakness: <= {args.max_domains} available-domain SERPs, {args.serp_mode} mode (~${cost:.3f})")
+        serp_mode = args.serp_mode if args.serp_mode != "off" else "live"
+        cost = estimate_serp_cost(min(args.max_domains, args.max_serp), serp_mode)
+        print(f"SERP: <= {min(args.max_domains, args.max_serp)} live SERPs (~${cost:.3f})")
+        print("Authority: 3 bulk Backlinks calls (~$0.07) | Wayback: free")
     print(
-        f"Projection: {args.horizon} months, {args.build_hours:.0f}h build at ${args.hourly_rate:.0f}/h, "
-        f"{args.discount_rate:.0%} discount, p(fail)={args.p_fail:.0%}"
+        f"Model: base CTR {args.base_ctr or BASE_CTR:.0%} -> 6% blended, p_fail {args.p_fail or P_FAIL:.0%}, "
+        f"RPM tiers {RPM_TIERS}"
     )
 
 
 def print_table(candidates: list[Candidate], top: int) -> None:
     header = (
-        f"{'#':>2} {'keyword':<28} {'domain':<26} {'vol':>6} {'kd':>3} {'cpc':>5} {'vuln':>4} "
-        f"{'EV$':>8} {'EV/hr':>7} {'ROI':>5} {'BE':>3} {'decision':<6}"
+        f"{'#':>2} {'keyword':<26} {'domain':<26} {'vol':>7} {'cpc':>6} {'tier':<15} "
+        f"{'weak':>4} {'gi':>2} {'be':>2} {'EV$':>7} {'ROI':>5} {'BE':>3} {'dec':<6}"
     )
     print(header)
     print("-" * len(header))
-    for index, c in enumerate(candidates[:top], start=1):
-        breakeven = f"{c.breakeven_month}" if c.breakeven_month else "-"
+    for index, candidate in enumerate(candidates[:top], start=1):
+        breakeven = str(candidate.breakeven_month) if candidate.breakeven_month else "-"
         print(
-            f"{index:>2} {c.keyword[:28]:<28} {c.domain[:26]:<26} {c.volume:>6.0f} {c.kd:>3.0f} "
-            f"{c.cpc:>5.2f} {c.vuln_score:>4.0f} {c.ev_usd:>8.0f} {c.ev_per_build_hour:>7.0f} "
-            f"{c.roi_multiple:>5.1f} {breakeven:>3} {c.decision:<6}"
+            f"{index:>2} {candidate.keyword[:26]:<26} {candidate.domain[:26]:<26} {candidate.volume:>7.0f} "
+            f"{candidate.cpc:>6.2f} {candidate.monetization:<15} {candidate.weak_score:>4.0f} "
+            f"{candidate.giant_count:>2} {candidate.beatable_count:>2} {candidate.ev_usd:>7.0f} "
+            f"{candidate.roi_multiple:>5.1f} {breakeven:>3} {candidate.decision:<6}"
         )
 
 
 def print_projection(candidate: Candidate, args: argparse.Namespace) -> None:
-    base = evaluate(
-        volume=candidate.volume,
-        cpc=candidate.cpc,
-        kd=candidate.kd,
-        vuln_score=candidate.vuln_score,
-        has_aio=candidate.has_aio,
-        domain_annual_usd=candidate.domain_price_usd,
-        horizon=args.horizon,
-        setup_cost_usd=args.build_hours * args.hourly_rate + candidate.domain_price_usd,
-        maintenance_monthly_usd=args.maintenance_monthly,
-        discount_rate=args.discount_rate,
-        p_fail=args.p_fail,
-    )
-    marks = {1, 3, 6, 9, 12, 18, 24, 30, 36}
+    result = {
+        "projection": candidate.projection,
+        "monthly_clicks": candidate.monthly_clicks,
+        "monthly_revenue_usd": candidate.monthly_revenue_usd,
+        "breakeven_month": candidate.breakeven_month,
+    }
     print(
-        f"\nRevenue projection: {candidate.keyword} -> {candidate.domain} "
+        f"\nProjection: {candidate.keyword} -> {candidate.domain} [{candidate.monetization}] "
         f"(EV ${candidate.ev_low_usd:.0f} / ${candidate.ev_usd:.0f} / ${candidate.ev_high_usd:.0f})"
     )
     print(f"{'month':>5} {'clicks':>8} {'rev$':>9} {'net$':>9} {'cum$':>10}")
-    for row in base["projection"]:
-        if int(row["month"]) in marks or int(row["month"]) == args.horizon:
+    marks = {1, 4, 7, 13, 24, 36, args.horizon}
+    for row in result["projection"]:
+        if int(row["month"]) in marks:
             print(
                 f"{int(row['month']):>5} {row['clicks']:>8.0f} {row['revenue_usd']:>9.2f} "
                 f"{row['net_usd']:>9.2f} {row['cumulative_net_usd']:>10.2f}"
             )
     print(
-        f"Steady state: {base['steady_clicks']:.0f} clicks/mo, ${base['steady_revenue_usd']:.0f}/mo, "
-        f"breakeven month {base['breakeven_month']}"
+        f"Steady: {result['monthly_clicks']:.0f} clicks/mo, ${result['monthly_revenue_usd']:.0f}/mo, "
+        f"breakeven month {result['breakeven_month']}"
     )
 
 
@@ -815,15 +1068,64 @@ def write_outputs(candidates: list[Candidate], args: argparse.Namespace) -> tupl
             writer.writerow(asdict(candidate))
     json_path.write_text(
         json.dumps(
-            {"generated_at": datetime.now(UTC).isoformat(), "candidates": [asdict(c) for c in candidates]}, indent=2
+            {
+                "generated_at": datetime.now(UTC).isoformat(),
+                "model": "domain-level v1.1",
+                "candidates": [asdict(candidate) for candidate in candidates],
+            },
+            indent=2,
         ),
         encoding="utf-8",
     )
     return csv_path, json_path
 
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Domain-level EV for exact-match utility domains.")
+    parser.add_argument("--seeds", default="")
+    parser.add_argument("--limit", type=int, default=500)
+    parser.add_argument("--exact", action="store_true")
+    parser.add_argument("--min-volume", type=float, default=300.0)
+    parser.add_argument("--min-cpc", type=float, default=0.2)
+    parser.add_argument("--tlds", default=".com,.org,.io")
+    parser.add_argument("--max-price", type=float, default=15.0)
+    parser.add_argument("--max-domains", type=int, default=25)
+    parser.add_argument("--max-serp", type=int, default=10)
+    parser.add_argument("--serp-mode", choices=("live", "queue", "off"), default="live")
+    parser.add_argument("--serp-wait", type=int, default=300)
+    parser.add_argument("--cheap-pass", action="store_true")
+    parser.add_argument("--horizon", type=int, default=36)
+    parser.add_argument("--build-hours", type=float, default=6.0)
+    parser.add_argument("--hourly-rate", type=float, default=60.0)
+    parser.add_argument("--base-ctr", type=float, default=None)
+    parser.add_argument("--p-fail", type=float, default=None)
+    parser.add_argument("--rpm-affiliate", type=float, default=None)
+    parser.add_argument("--rpm-adsense", type=float, default=None)
+    parser.add_argument("--rpm-adsterra", type=float, default=None)
+    parser.add_argument("--min-weak-score", type=float, default=MIN_WEAK_SCORE)
+    parser.add_argument("--min-roi", type=float, default=1.0)
+    parser.add_argument("--calibration", default="")
+    parser.add_argument("--top", type=int, default=10)
+    parser.add_argument("--out", default="~/.seo_fleet/emd_hunter")
+    parser.add_argument("--dry-run", action="store_true")
+    return parser.parse_args(argv)
+
+
+def seeds_from(args: argparse.Namespace) -> list[str]:
+    if args.seeds.strip():
+        return [seed.strip() for seed in args.seeds.split(",") if seed.strip()]
+    return list(DEFAULT_SEEDS)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    calibration = load_calibration(args.calibration)
+    rpm_tiers = {**RPM_TIERS, **(calibration.get("rpm_tiers") or {})}
+    rpm_tiers["affiliate_b2b"] = args.rpm_affiliate or rpm_tiers["affiliate_b2b"]
+    rpm_tiers["adsense_finance"] = args.rpm_adsense or rpm_tiers["adsense_finance"]
+    rpm_tiers["adsterra_tier1"] = args.rpm_adsterra or rpm_tiers["adsterra_tier1"]
+    args.base_ctr = args.base_ctr if args.base_ctr is not None else float(calibration.get("base_ctr", BASE_CTR))
+    args.p_fail = args.p_fail if args.p_fail is not None else float(calibration.get("p_fail", P_FAIL))
     seeds = seeds_from(args)
     if args.dry_run:
         print_plan(seeds, args)
@@ -831,43 +1133,78 @@ def main(argv: list[str] | None = None) -> int:
 
     login, password = resolve_credentials()
     client = DataForSEOClient(login, password)
-    candidates, rejected = fetch_candidates(client, seeds, args)
-    print(f"Labs: {len(candidates)} qualifying utility keywords ({len(rejected)} rejected)", flush=True)
+    rows = fetch_rows(client, seeds, args)
+    candidates = build_candidates(rows, args)
+    print(f"Labs: {len(candidates)} qualifying utility keywords", flush=True)
     if not candidates:
-        print("No qualifying keywords. Widen --min-volume / --max-kd / --min-cpc or add seeds.")
+        print("No qualifying keywords. Lower --min-volume/--min-cpc or add seeds.")
         return 1
 
     candidates = verify_exact_volumes(client, candidates, args)
-    print(f"Exact volume: {len(candidates)} phrases confirmed >= {args.min_volume:.0f}/mo", flush=True)
+    before = len(candidates)
+    candidates = dedupe_volume_buckets(candidates)
+    print(f"Exact volume: {len(candidates)} phrases confirmed >= {args.min_volume:.0f}/mo "
+          f"({before - len(candidates)} bucketed variants merged)", flush=True)
     if not candidates:
-        print("No phrase has verified exact-match demand. Widen --min-volume or add seeds.")
         return 1
-    candidates = candidates[: args.max_domains]
-    check_domains(candidates, args)
-    available = [c for c in candidates if c.domain_status == "available"]
-    print(f"RDAP: {len(available)} available EMDs of {len(candidates)} checked", flush=True)
 
-    if available:
-        print(f"SERP: scoring {len(available)} available EMDs ({args.serp_mode})", flush=True)
-    attach_serp(client, candidates, args)
-    candidates = [score_candidate(c, args) for c in candidates]
-    candidates.sort(key=lambda c: c.ev_usd, reverse=True)
+    candidates.sort(key=lambda candidate: candidate.volume * max(candidate.cpc, 0.3), reverse=True)
+    for candidate in candidates[: args.max_domains]:
+        found = find_domain(
+            candidate.slug,
+            [t if t.startswith(".") else f".{t}" for t in args.tlds.split(",")],
+            max_price=args.max_price,
+        )
+        candidate.domain = found["domain"]
+        candidate.domain_status = found["status"]
+        candidate.tld = found["tld"]
+        candidate.domain_price_usd = found["price"]
+        candidate.price_source = found["price_source"]
+        candidate.premium = found["premium"]
+    candidates = [candidate for candidate in candidates[: args.max_domains] if candidate.domain_status == "available"]
+    print(f"Registrar: {len(candidates)} available under ${args.max_price:.0f}", flush=True)
 
-    # Word-order and state variants of one query are one opportunity, not six.
-    # Only the highest-EV member of a cluster stays eligible to build.
-    first_in_cluster: dict[str, str] = {}
+    if args.cheap_pass:
+        for candidate in candidates:
+            candidate.decision, candidate.reason = "CANDIDATE", "cheap pass: SERP + authority not bought"
+        candidates.sort(key=lambda candidate: candidate.volume * max(candidate.cpc, 0.3), reverse=True)
+        print_table(candidates, args.top)
+        write_outputs(candidates, args)
+        return 0
+
+    attach_serp(client, candidates[: args.max_serp], args)
+    with_serp = [candidate for candidate in candidates if candidate.serp_evidence]
+    print(f"SERP: {len(with_serp)} scored", flush=True)
+    if with_serp:
+        print("Authority: bulk root-domain ranks + referring domains + spam", flush=True)
+        authority = attach_authority(client, with_serp)
+        for candidate in with_serp:
+            apply_authority(candidate, authority)
+        for candidate in with_serp:
+            wayback = wayback_check(candidate.domain)
+            candidate.wayback_captures = int(wayback["captures"])
+            candidate.wayback_spam = list(wayback["spam_hits"])
+            candidate.wayback_status = str(wayback["status"])
+            time.sleep(0.3)
+
+    # One opportunity per SERP cluster; volume is the bucket max, never the sum.
+    duplicates = apply_clusters(with_serp)
+
     for candidate in candidates:
-        cluster = cluster_key(candidate.keyword)
-        candidate.cluster = cluster
-        if cluster in first_in_cluster:
+        season = seasonality(candidate.monthly_searches)
+        candidate.seasonality_ratio = float(season["ratio"])
+        candidate.peak_month = season["peak_month"]
+        candidate.launch_month = season["launch_month"]
+        candidate.seasonal = bool(season["seasonal"])
+        candidate.programmatic = programmatic_potential(candidate.keyword)
+        score_candidate(candidate, args, base_ctr=args.base_ctr, p_fail=args.p_fail, rpm_tiers=rpm_tiers)
+        if id(candidate) in duplicates:
             candidate.decision = "SKIP"
-            candidate.reason = f"same opportunity as {first_in_cluster[cluster]}"
-        else:
-            first_in_cluster[cluster] = candidate.keyword
-    print(f"Clusters: {len(candidates)} phrases -> {len(first_in_cluster)} distinct opportunities", flush=True)
+            candidate.reason = f"same SERP cluster as {duplicates[id(candidate)]}"
 
+    candidates.sort(key=lambda candidate: candidate.ev_usd, reverse=True)
     print_table(candidates, args.top)
-    buildable = [c for c in candidates if c.decision == "BUILD"]
+    buildable = [candidate for candidate in candidates if candidate.decision == "BUILD"]
     if buildable:
         print_projection(buildable[0], args)
     else:
