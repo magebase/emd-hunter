@@ -45,6 +45,7 @@ python3 scripts/emd_hunter.py --cheap-pass              # availability/pricing o
 python3 scripts/emd_hunter.py --probe --tag "dec-2026-core"   # label a $11 data probe
 python3 scripts/emd_hunter.py --lane b2b --probe        # buyer-intent seeds, $35 affiliate tier
 python3 scripts/emd_hunter.py --lane archetype --clickstream-top 10   # templates, directories, comparisons
+python3 scripts/emd_hunter.py --lane lead_gen --exact --max-check 100   # 150-2,500/mo local/B2B service leads
 python3 scripts/emd_hunter.py --sites "eforms.com,template.net" --archetypes document   # real operator queries
 python3 scripts/emd_hunter.py --serp-samples 3 --debug-serp   # audit snapshot variance before buying
 python3 scripts/emd_hunter.py --pmd-suffixes kit,hub,hq,desk,pro,base --pmd-top 20   # partial-match domains
@@ -96,7 +97,15 @@ archetype revenue (overrides RPM; no graduation):
   directory   $0.60/click   2% quote form x $30, capped at 30 leads/mo ($900)
   comparison  $0.75/click   1.5% affiliate x $50 (alternatives, vs, pricing)
   lookup      $0.30/click   1.5% part affiliate x $20 (error codes, compatibility)
+  lead_gen    $1.1-2.7/click  8% call/form x $14-34 publisher payout (4% x $100 B2B), 150/mo floor
+              local capture 35% of national volume (city pages, not the head term)
   display     RPM path      calculator/converter/generator/formatter/checker
+
+lead_gen option value (stage 1 before stage 2):
+  stage1 = domain price + $50 Bing test
+  stage2 = remaining build cost, paid only when the smoke test passes
+  EV     = (1 - p_fail) x (gross - opex - stage2) - stage1   (p_fail 0.45)
+  volume = national clickstream x 0.35 --publisher payouts, not contractor ad costs
 
 graduation: once month >= 4 AND clicks >= 5,000, latch to
             10 Home & Garden / 6 general (Journey by Mediavine tier)
@@ -115,6 +124,7 @@ paid    = 3+ top ads: ×0.7 display | ×0.9 directory/comparison (buyers are bid
 forum   = forum/UGC in top 3: +5 weak score
 year    = 2019-2035 in the keyword: SKIP (never bake a year into a domain)
 length  = slug > 24 chars: SKIP (truncated on mobile)
+          lead_gen: up to 30 chars, then CTR x0.95 (long service phrases still rank)
 SERP    = 3 live samples (--serp-samples); the WORST is scored
 top3    = 2+ giants in positions 1-3: weak x0.7
 unstable= weak range >= 20 or giant range >= 3 across samples: WATCH, re-run
@@ -138,9 +148,11 @@ Verify every threshold at application time; networks change terms.
 
 Archetype floors are lower where the monetization is per-action, not per-impression: directory accepts 300/mo, document/comparison/lookup 500/mo, display 300/mo plus the graduation-volume logic above. Detection is deterministic: a document artifact (`invoice`, `waiver`, `lease`, `nda`, `resume`, ...) or a document modifier (`template`, `checklist`, `tracker`, `spreadsheet`, `printable`) wins first; then `directory`/`contractors`/`near me`; then `alternatives`/`vs`/`pricing`; then `lookup`/`codes`/`errors`. Government/numbered forms (`i94 form`, `ds-11 form`) are free, not paid exports, so a bare `form` stays on the display/RPM path; only document artifacts (`invoice`, `waiver`, `lease`, `nda`, `resume`, ...) and `template`/`checklist`/`tracker`/`spreadsheet`/`printable` trigger the document model.
 
-`--probe` never turns a bad domain into a BUILD: it only labels a gate-passing domain with negative model EV as a calibration experiment. `--lane b2b` swaps the display seeds for buyer-intent seeds; `--lane mixed` combines them.
+`--probe` never turns a bad domain into a BUILD: it only labels a gate-passing domain with negative model EV as a calibration experiment. `--lane b2b` swaps the display seeds for buyer-intent seeds; `--lane mixed` combines them; `--lane lead_gen` swaps in 150-2,500/mo local/B2B service seeds, forces the lead model, sums same-metro service variants (cap 3x the head term), treats Yelp/Angi/HomeAdvisor/Thumbtack/BBB/YellowPages as beatable soft aggregators, and gates on >= 12 Maps businesses per metro (depth 100, not the default 20). `data/lead_gen_seeds.txt` holds 68 ready-to-paste mid-tier-metro and commercial seeds.
 
 Buyer-intent tokens: `employer business agency company commercial wholesale bulk contractor freelance invoice pricing cost quote hire roi profit ecommerce merchant seller freight logistics warehouse b2b store`. `tx paycheck calculator` therefore stays on Adsterra; `employer payroll cost calculator` can reach affiliate.
+
+Lead-gen core noun is the first service token (`epoxy`, `septic`, `floor`, `repair`), not the city or the material adjective, so a title like "Epoxy Flooring" matches "garage floor epoxy installers". Soft aggregators (Yelp, Angi, HomeAdvisor, Thumbtack, BBB, YellowPages) are beatable in this lane, not giants; 3+ in the top 5 adds +15 weak score.
 
 Weak-spot score (0–100), computed from root-domain authority of the actual top 10:
 

@@ -351,25 +351,189 @@ ARCHETYPE_MODIFIERS = {
     "lookup": {"lookup", "codes", "errors", "compatibility", "specs"},
 }
 DOCUMENT_ARTIFACTS = {
-    "invoice", "bill", "waiver", "contract", "resume", "letter", "nda", "lease",
-    "receipt", "estimate", "quote", "sow", "agreement", "proposal",
+    "invoice",
+    "bill",
+    "waiver",
+    "contract",
+    "resume",
+    "letter",
+    "nda",
+    "lease",
+    "receipt",
+    "estimate",
+    "quote",
+    "sow",
+    "agreement",
+    "proposal",
 }
 ARCHETYPE_REVENUE = {
     "display": {"rpc": 0.0, "cap": 0.0},
-    "document": {"rpc": 0.09, "cap": 0.0},      # 1% paid export x $9
-    "directory": {"rpc": 0.60, "cap": 900.0},   # 2% quote form x $30, 30 leads/mo cap
-    "comparison": {"rpc": 0.75, "cap": 0.0},    # 1.5% affiliate x $50
-    "lookup": {"rpc": 0.30, "cap": 0.0},        # 1.5% part affiliate x $20
+    "document": {"rpc": 0.09, "cap": 0.0},  # 1% paid export x $9
+    "directory": {"rpc": 0.60, "cap": 900.0},  # 2% quote form x $30, 30 leads/mo cap
+    "comparison": {"rpc": 0.75, "cap": 0.0},  # 1.5% affiliate x $50
+    "lookup": {"rpc": 0.30, "cap": 0.0},  # 1.5% part affiliate x $20
 }
-ARCHETYPE_MIN_VOLUME = {"display": 300, "document": 500, "directory": 300, "comparison": 500, "lookup": 500}
+ARCHETYPE_MIN_VOLUME = {
+    "display": 300,
+    "document": 500,
+    "directory": 300,
+    "comparison": 500,
+    "lookup": 500,
+    "lead_gen": 150,
+}
 ARCHETYPE_PATHS = {
     "display": "Adsterra display; premium network after 5k clicks; sponsor slot",
+    "lead_gen": "pay-per-call now; direct flat-fee lead rental after 5-10 calls/mo; featured listing",
     "document": "paid PDF export; affiliate software; email-gated spreadsheet",
     "directory": "featured listings; pay-per-lead; verified provider badge",
     "comparison": "recurring SaaS affiliate; lead-gen; sponsored ranking",
     "lookup": "replacement-part affiliate; technician leads; paid API",
 }
-ARCHETYPE_MAX_WORDS = {"display": 3, "document": 4, "directory": 4, "comparison": 3, "lookup": 3}
+ARCHETYPE_MAX_WORDS = {"display": 3, "document": 4, "directory": 4, "comparison": 3, "lookup": 3, "lead_gen": 6}
+LEAD_GEN_LANE = "lead_gen"
+LEAD_GEN_MIN_VOLUME = 150
+LEAD_GEN_MAX_SLUG = 30
+LEAD_GEN_DEFAULT_VALUE = 14.0  # publisher-side payout, not contractor ad cost
+LEAD_GEN_DEFAULT_CONV = 0.08
+LEAD_GEN_B2B_CONV = 0.04
+LEAD_GEN_B2B_VALUE = 100.0
+LEAD_GEN_VALUES = (
+    (("water", "damage"), 34.0),
+    (("crawl", "space"), 30.0),
+    (("foundation",), 30.0),
+    (("roofing",), 30.0),
+    (("window",), 20.0),
+    (("septic",), 14.0),
+    (("epoxy",), 30.0),
+    (("plumbing",), 14.0),
+    (("tree",), 20.0),
+    (("dumpster",), 14.0),
+    (("electrical",), 14.0),
+)
+LEAD_GEN_B2B_TOKENS = frozenset(
+    {
+        "commercial",
+        "industrial",
+        "freight",
+        "backflow",
+        "asbestos",
+        "hood",
+        "grease",
+        "snow",
+        "osha",
+        "dot",
+        "factoring",
+    }
+)
+LEAD_GEN_SERVICE_TOKENS = frozenset(
+    {
+        "restoration",
+        "roofing",
+        "plumbing",
+        "septic",
+        "foundation",
+        "epoxy",
+        "tree",
+        "dumpster",
+        "window",
+        "crawl",
+        "insulation",
+        "hvac",
+        "electrical",
+        "cleaning",
+        "testing",
+        "removal",
+        "rental",
+        "hire",
+        "leasing",
+        "repair",
+        "installation",
+        "coating",
+        "abatement",
+        "training",
+        "factoring",
+        "snow",
+        "grease",
+        "hood",
+        "backflow",
+        "asbestos",
+        "concrete",
+        "pumping",
+        "encapsulation",
+        "grinding",
+        "vacuum",
+        "inspection",
+        "maintenance",
+        "replacement",
+        "treatment",
+        "floor",
+        "flooring",
+    }
+)
+LEAD_GEN_BLOCK = frozenset({"template", "templates", "free", "download", "pdf", "form", "forms", "checklist"})
+LEAD_GEN_METROS = frozenset(
+    {
+        "boise",
+        "chattanooga",
+        "sarasota",
+        "spokane",
+        "lubbock",
+        "knoxville",
+        "huntsville",
+        "des",
+        "moines",
+        "peoria",
+        "tulsa",
+        "meridian",
+        "nampa",
+        "eagle",
+        "caldwell",
+    }
+)
+SOFT_AGGREGATORS = frozenset(
+    {
+        "yelp.com",
+        "angi.com",
+        "homeadvisor.com",
+        "thumbtack.com",
+        "bbb.org",
+        "yellowpages.com",
+        "mapquest.com",
+        "nextdoor.com",
+    }
+)
+LEAD_GEN_SEEDS = [
+    "septic pumping boise",
+    "water damage restoration boise",
+    "foundation repair boise",
+    "epoxy garage floor boise",
+    "septic pumping chattanooga",
+    "water damage restoration chattanooga",
+    "roofing repair chattanooga",
+    "crawl space encapsulation chattanooga",
+    "septic pumping lubbock",
+    "foundation repair lubbock",
+    "tree removal lubbock",
+    "dumpster rental lubbock",
+    "commercial hood cleaning",
+    "backflow testing",
+    "grease trap cleaning",
+    "freight factoring",
+    "asbestos testing",
+    "industrial floor coating",
+    "commercial snow removal",
+    "osha 30 training",
+    "scissor lift rental",
+    "boom lift rental",
+    "roll off dumpster rental",
+    "portable restroom rental",
+    "luxury restroom trailer rental",
+    "skid steer rental",
+    "concrete saw rental",
+    "cold storage trailer rental",
+    "generator rental",
+    "tent rental",
+]
 GRADUATION_SESSIONS = 5000
 GRADUATION_MIN_MONTH = 4
 HOME_GARDEN_TOKENS = frozenset(
@@ -540,12 +704,7 @@ def project_months(
         active_month = month - lag_months
         share = ramp_fraction(active_month) if active_month > 0 else 0.0
         clicks = volume * ctr * share
-        if (
-            graduation_rpm
-            and not graduated
-            and month >= graduation_min_month
-            and clicks >= graduation_sessions
-        ):
+        if graduation_rpm and not graduated and month >= graduation_min_month and clicks >= graduation_sessions:
             graduated = True
         month_rpm = graduation_rpm if graduated else rpm
         if revenue_per_click:
@@ -664,10 +823,28 @@ def archetype_for(keyword: str) -> str:
     return "display"
 
 
-def qualifies(keyword: str, *, volume: float, cpc: float, min_volume: float, min_cpc: float) -> tuple[bool, str]:
+def qualifies(
+    keyword: str, *, volume: float, cpc: float, min_volume: float, min_cpc: float, lane: str = ""
+) -> tuple[bool, str]:
     words = keyword.split()
     if any(re.fullmatch(r"(?:19|20)\d{2}", word) for word in words):
         return False, "year in domain"
+    if lane == LEAD_GEN_LANE:
+        if not 2 <= len(words) <= 6:
+            return False, "lead-gen query must be 2-6 words"
+        if any(word in LEAD_GEN_BLOCK for word in words):
+            return False, "template/freebie query, not a paid service"
+        if any(word in STOPWORDS for word in words):
+            return False, "stopword phrasing"
+        if any(word in BRAND_TOKENS for word in words):
+            return False, "brand/trademark token"
+        if len(slugify(keyword)) > LEAD_GEN_MAX_SLUG:
+            return False, f"slug longer than {LEAD_GEN_MAX_SLUG} chars"
+        if not (set(words) & LEAD_GEN_SERVICE_TOKENS):
+            return False, "no lead-gen service token"
+        if volume < LEAD_GEN_MIN_VOLUME:
+            return False, f"volume {volume:.0f} < {LEAD_GEN_MIN_VOLUME:.0f}"
+        return True, ""
     archetype = archetype_for(keyword)
     if not 2 <= len(words) <= ARCHETYPE_MAX_WORDS[archetype]:
         return False, "not 2-3 words"
@@ -702,6 +879,10 @@ def tool_brief(keyword: str) -> str:
 
 
 def _stem(word: str) -> str:
+    if len(word) > 6 and word.endswith("ing"):
+        stem = word[:-3]
+        if len(stem) >= 4:
+            return stem
     if len(word) > 4 and word.endswith(("ches", "shes", "xes", "zes", "ses", "oes")):
         return word[:-2]
     if word.endswith("s") and len(word) > 3:
@@ -709,12 +890,16 @@ def _stem(word: str) -> str:
     return word
 
 
-def coverage_terms(keyword: str) -> set[str]:
+def coverage_terms(keyword: str, lane: str = "") -> set[str]:
     """The core noun the top-3 titles must contain (state-first queries exempt)."""
     words = keyword.split()
     if not words or words[0] in STATE_CODES:
         return set()
-    return {words[0].replace("-", "").replace("_", "")}
+    if lane == LEAD_GEN_LANE:
+        for word in words:
+            if word in LEAD_GEN_SERVICE_TOKENS:
+                return {_stem(word)}
+    return {_stem(words[0].replace("-", "").replace("_", ""))}
 
 
 def phrase_terms(keyword: str) -> set[str]:
@@ -1061,7 +1246,7 @@ def wayback_check(
 # ---------------------------------------------------------------- SERP maths
 
 
-def analyze_serp(items: list[dict[str, Any]], keyword: str) -> dict[str, Any]:
+def analyze_serp(items: list[dict[str, Any]], keyword: str, lane: str = "") -> dict[str, Any]:
     organic = [item for item in items if str(item.get("type")) == "organic"][:10]
     tokens = tokenize(keyword)
     domains: list[str] = []
@@ -1079,7 +1264,7 @@ def analyze_serp(items: list[dict[str, Any]], keyword: str) -> dict[str, Any]:
         sum(1 for title in titles if tokens and tokens.issubset(tokenize(title))) / len(titles) if titles else 0.0
     )
     unoptimized = [bool(tokens) and not tokens.issubset(tokenize(title)) for title in titles]
-    core = coverage_terms(keyword)
+    core = coverage_terms(keyword, lane=lane)
     top3_tokens = [tokenize(title) for title in titles[:3]]
     # Two of the top three must name the core noun; a single incidental match
     # ("Between Times" for "times calculator") is a misspelling bucket.
@@ -1101,9 +1286,7 @@ def analyze_serp(items: list[dict[str, Any]], keyword: str) -> dict[str, Any]:
         "forum_top3": any(any(forum in domain for forum in FORUM_DOMAINS) for domain in domains[:3]),
         "aio": any(str(item.get("type")) == "ai_overview" for item in items),
         "answer_box": any(str(item.get("type")) == "answer_box" for item in items),
-        "unit_converter": any(
-            str(item.get("type")) in ("unit_converter", "google_unit_converter") for item in items
-        ),
+        "unit_converter": any(str(item.get("type")) in ("unit_converter", "google_unit_converter") for item in items),
         "item_types": {
             kind: sum(1 for item in items if str(item.get("type")) == kind)
             for kind in dict.fromkeys(str(item.get("type")) for item in items)
@@ -1113,10 +1296,11 @@ def analyze_serp(items: list[dict[str, Any]], keyword: str) -> dict[str, Any]:
     }
 
 
-def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, float]]) -> dict[str, Any]:
+def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, float]], lane: str = "") -> dict[str, Any]:
     giant_count = 0
     beatable_count = 0
     top3_giants = 0
+    soft_agg_count = 0
     for index, domain in enumerate(analysis["domains"]):
         if not domain:
             continue
@@ -1124,6 +1308,12 @@ def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, flo
         row = authority.get(root, {})
         dr = float(row.get("dr", 0.0))
         rd = float(row.get("rd", 0.0))
+        if lane == LEAD_GEN_LANE and root in SOFT_AGGREGATORS:
+            # A national directory on a local query is a gap for a dedicated
+            # local site, not an unbeatable giant.
+            soft_agg_count += 1
+            beatable_count += 1
+            continue
         if dr >= GIANT_DR or rd >= GIANT_RD:
             giant_count += 1
             if index < 3:
@@ -1140,6 +1330,8 @@ def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, flo
         row = authority.get(root, {})
         dr = float(row.get("dr", 0.0))
         rd = float(row.get("rd", 0.0))
+        if lane == LEAD_GEN_LANE and root in SOFT_AGGREGATORS:
+            continue
         if 0 < dr < BEATABLE_DR and rd < 500 and not any(forum in root for forum in FORUM_DOMAINS):
             indie_count += 1
     organic = max(sum(1 for value in analysis["domains"] if value), 1)
@@ -1164,12 +1356,15 @@ def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, flo
         # Positions 1-3 take most clicks; a giant there closes the SERP even
         # when positions 4-10 are weak.
         score *= 0.7
+    if lane == LEAD_GEN_LANE and soft_agg_count >= 3:
+        score += 15.0
     return {
         "weak_score": round(clamp(score, 0.0, 100.0), 1),
         "giant_count": giant_count,
         "top3_giants": top3_giants,
         "beatable_count": beatable_count,
         "indie_count": indie_count,
+        "soft_agg_count": soft_agg_count,
     }
 
 
@@ -1243,6 +1438,15 @@ class Candidate:
     volume: float
     cpc: float
     slug: str
+    lane: str = "display"
+    cluster_key: str = ""
+    cluster_size: int = 0
+    cluster_volume: float = 0.0
+    lead_value_usd: float = 0.0
+    lead_conversion: float = 0.0
+    soft_aggregator_count: int = 0
+    maps_businesses: int = 0
+    maps_liquidity_ok: bool | None = None
     monthly_searches: list[dict[str, Any]] = field(default_factory=list)
     domain: str = ""
     tld: str = ""
@@ -1328,24 +1532,86 @@ class Candidate:
     tool_type: str = ""
 
 
+def lead_value_for(keyword: str) -> float:
+    words = set(keyword.split())
+    if words & LEAD_GEN_B2B_TOKENS:
+        return LEAD_GEN_B2B_VALUE
+    for tokens, value in LEAD_GEN_VALUES:
+        if all(token in words for token in tokens):
+            return value
+    return LEAD_GEN_DEFAULT_VALUE
+
+
+def collapse_lead_gen_clusters(candidates: list[Candidate], *, top: int = 5, cap_multiple: float = 3.0) -> None:
+    """Sum same-metro service variants; never merge different metros."""
+    groups: dict[str, list[Candidate]] = {}
+    for candidate in candidates:
+        words = candidate.keyword.split()
+        metros = tuple(word for word in words if word in LEAD_GEN_METROS)
+        if not metros:
+            candidate.cluster_volume = candidate.volume
+            continue
+        service = " ".join(
+            word
+            for word in words
+            if word not in LEAD_GEN_METROS
+            and word not in {"cost", "near", "me", "best", "company", "companies", "service", "services", "local"}
+        )
+        key = f"{metros[0]}|{service}"
+        candidate.cluster_key = key
+        groups.setdefault(key, []).append(candidate)
+    for key, group in groups.items():
+        peak = max(item.volume for item in group)
+        total = sum(sorted((item.volume for item in group), reverse=True)[:top])
+        cluster = min(total, peak * cap_multiple)
+        for item in group:
+            item.cluster_key = key
+            item.cluster_size = len(group)
+            item.cluster_volume = float(cluster)
+
+
 def score_candidate(
     candidate: Candidate, args: argparse.Namespace, *, base_ctr: float, p_fail: float, rpm_tiers: dict[str, float]
 ) -> Candidate:
     setup_cost = args.build_hours * args.hourly_rate + candidate.domain_price_usd
-    candidate.effective_volume = candidate.volume if candidate.phrase_exact else round(candidate.volume * 0.2, 1)
+    if candidate.lane == LEAD_GEN_LANE and len(candidate.slug) > args.max_domain_length:
+        # Long service phrases still rank; the only cost is a shorter mobile
+        # display, so charge a 5% CTR haircut instead of rejecting the domain.
+        candidate.ctr_penalty *= 0.95
+    candidate.effective_volume = candidate.cluster_volume or (
+        candidate.volume if candidate.phrase_exact else round(candidate.volume * 0.2, 1)
+    )
     tier = monetization_for(candidate.cpc, candidate.keyword)
-    candidate.archetype = archetype_for(candidate.keyword)
-    model = ARCHETYPE_REVENUE[candidate.archetype]
+    candidate.archetype = LEAD_GEN_LANE if candidate.lane == LEAD_GEN_LANE else archetype_for(candidate.keyword)
+    if candidate.lane == LEAD_GEN_LANE:
+        lead_value = args.lead_value or lead_value_for(candidate.keyword)
+        lead_conv = args.lead_conv or (
+            LEAD_GEN_B2B_CONV if set(candidate.keyword.split()) & LEAD_GEN_B2B_TOKENS else LEAD_GEN_DEFAULT_CONV
+        )
+        candidate.lead_value_usd = lead_value
+        candidate.lead_conversion = lead_conv
+        model = {"rpc": lead_value * lead_conv, "cap": 0.0}
+        base_ctr = args.lead_ctr
+        p_fail = args.lead_p_fail
+        # A national EMD cannot capture the whole head term: Google shows a
+        # different local SERP per metro. Model only the share reachable via
+        # city/cost-guide pages, not 100% of the national volume.
+        national_volume = candidate.cluster_volume or candidate.volume
+        candidate.effective_volume = round(national_volume * args.local_capture, 1)
+        stage1 = candidate.domain_price_usd + args.stage1_test_budget
+        stage2 = max(0.0, args.build_hours * args.hourly_rate - stage1)
+        # Stage 2 is only paid when the $50 smoke test passes; the option is
+        # worth more than charging the full build against every probe.
+        setup_cost = stage1 + (1.0 - p_fail) * stage2
+        tier = LEAD_GEN_LANE
+    else:
+        model = ARCHETYPE_REVENUE[candidate.archetype]
     revenue_per_click = model["rpc"] if candidate.archetype != "display" else 0.0
     monthly_cap = model["cap"] if candidate.archetype != "display" else 0.0
     candidate.vertical = vertical_for(candidate.keyword)
     graduation_rpm = 0.0
     if candidate.archetype == "display" and tier == "adsterra":
-        graduation_rpm = (
-            args.graduation_rpm
-            if args.graduation_rpm is not None
-            else GRADUATION_RPM[candidate.vertical]
-        )
+        graduation_rpm = args.graduation_rpm if args.graduation_rpm is not None else GRADUATION_RPM[candidate.vertical]
     lag = args.lag_months
     common = dict(
         volume=candidate.effective_volume or candidate.volume,
@@ -1415,10 +1681,14 @@ def score_candidate(
         candidate.decision, candidate.reason = "SKIP", f"domain {candidate.domain_status}"
     elif candidate.premium:
         candidate.decision, candidate.reason = "SKIP", "premium domain"
-    elif len(candidate.slug) > args.max_domain_length:
+    elif len(candidate.slug) > (LEAD_GEN_MAX_SLUG if candidate.lane == LEAD_GEN_LANE else args.max_domain_length):
+        limit = LEAD_GEN_MAX_SLUG if candidate.lane == LEAD_GEN_LANE else args.max_domain_length
+        candidate.decision = "SKIP"
+        candidate.reason = f"slug {len(candidate.slug)} chars > {limit}: truncated on mobile SERPs"
+    elif candidate.maps_liquidity_ok is False:
         candidate.decision = "SKIP"
         candidate.reason = (
-            f"slug {len(candidate.slug)} chars > {args.max_domain_length}: truncated on mobile SERPs"
+            f"thin local market: {candidate.maps_businesses} Maps businesses < {args.maps_min_businesses}"
         )
     elif candidate.wayback_spam:
         candidate.decision, candidate.reason = "SKIP", f"wayback spam: {', '.join(candidate.wayback_spam[:3])}"
@@ -1466,8 +1736,7 @@ def score_candidate(
     ):
         candidate.decision = "BUILD-OWNED"
         candidate.reason = (
-            f"owned hub {args.owned_domain}: EV ${candidate.owned_ev_usd:.0f} "
-            f"vs EMD ${candidate.ev_usd:.0f}"
+            f"owned hub {args.owned_domain}: EV ${candidate.owned_ev_usd:.0f} vs EMD ${candidate.ev_usd:.0f}"
         )
     if not candidate.phrase_exact and candidate.decision in ("BUILD", "WATCH", "PROBE"):
         candidate.reason += " (phrase not in any top-10 title: volume x0.2)"
@@ -1486,9 +1755,9 @@ def apply_clickstream(
         for candidate in candidates:
             candidate.volume_source = "google_ads"
         return candidates
-    attempts = sorted(
-        candidates, key=lambda item: item.volume * max(item.cpc, 0.3), reverse=True
-    )[: max(args.clickstream_top, args.clickstream_checks)]
+    attempts = sorted(candidates, key=lambda item: item.volume * max(item.cpc, 0.3), reverse=True)[
+        : max(args.clickstream_top, args.clickstream_checks)
+    ]
     volumes = client.clickstream_volumes(
         [candidate.keyword for candidate in attempts],
         location_code=args.location_code,
@@ -1508,8 +1777,7 @@ def apply_clickstream(
         if real < args.min_volume:
             candidate.decision = "SKIP"
             candidate.reason = (
-                f"clickstream {real:.0f} < {args.min_volume:.0f}/mo "
-                f"(Google Ads bucket {candidate.google_volume:.0f})"
+                f"clickstream {real:.0f} < {args.min_volume:.0f}/mo (Google Ads bucket {candidate.google_volume:.0f})"
             )
             continue
         if len(kept) < args.clickstream_top:
@@ -1563,7 +1831,7 @@ def fetch_rows(client: DataForSEOClient, seeds: list[str], args: argparse.Namesp
             location_code=args.location_code,
             language_name="english" if args.language_code == "en" else args.language_code,
             limit=args.limit,
-            min_volume=args.min_volume,
+            min_volume=LEAD_GEN_MIN_VOLUME if args.lane == LEAD_GEN_LANE else args.min_volume,
             include_serp_info=False,
         )
 
@@ -1590,7 +1858,7 @@ def fetch_rows(client: DataForSEOClient, seeds: list[str], args: argparse.Namesp
             location_code=args.location_code,
             language_name="english" if args.language_code == "en" else args.language_code,
             limit=args.limit,
-            min_volume=args.min_volume,
+            min_volume=LEAD_GEN_MIN_VOLUME if args.lane == LEAD_GEN_LANE else args.min_volume,
             include_serp_info=False,
         )
     return rows
@@ -1604,7 +1872,9 @@ def build_candidates(rows: list[dict[str, Any]], args: argparse.Namespace) -> li
             continue
         volume = float(row.get("volume") or 0)
         cpc = float(row.get("cpc") or 0)
-        ok, _reason = qualifies(keyword, volume=volume, cpc=cpc, min_volume=args.min_volume, min_cpc=args.min_cpc)
+        ok, _reason = qualifies(
+            keyword, volume=volume, cpc=cpc, min_volume=args.min_volume, min_cpc=args.min_cpc, lane=args.lane
+        )
         if not ok:
             continue
         found[keyword] = Candidate(
@@ -1612,6 +1882,7 @@ def build_candidates(rows: list[dict[str, Any]], args: argparse.Namespace) -> li
             volume=volume,
             cpc=cpc,
             slug=slugify(keyword),
+            lane=args.lane if args.lane == LEAD_GEN_LANE else "display",
             monthly_searches=list(row.get("monthly_searches") or []),
         )
     return list(found.values())
@@ -1630,7 +1901,8 @@ def verify_exact_volumes(
     verified: list[Candidate] = []
     for candidate in candidates:
         volume = volumes.get(candidate.keyword)
-        if volume is None or volume < args.min_volume:
+        floor = LEAD_GEN_MIN_VOLUME if args.lane == LEAD_GEN_LANE else args.min_volume
+        if volume is None or volume < floor:
             continue
         candidate.volume = float(volume)
         verified.append(candidate)
@@ -1654,10 +1926,35 @@ def _apply_analysis(candidate: Candidate, analysis: dict[str, Any]) -> None:
     candidate.core_present = bool(analysis.get("core_present", True))
     candidate.synonym_bucket = not candidate.core_present
     candidate.phrase_exact = bool(analysis.get("phrase_exact", True))
-    candidate.core_noun = ", ".join(sorted(coverage_terms(candidate.keyword)))
+    candidate.core_noun = ", ".join(sorted(coverage_terms(candidate.keyword, lane=candidate.lane)))
     candidate.stale_count = int(analysis["stale_count"])
     candidate.bloated_count = int(analysis["bloated_count"])
     candidate.top_domains = ", ".join(analysis["domains"][:3])
+
+
+def attach_maps_liquidity(client: DataForSEOClient, candidates: list[Candidate], args: argparse.Namespace) -> None:
+    """Count active local businesses; thin metros cannot pay for rented leads."""
+    if args.lane != LEAD_GEN_LANE or args.maps_min_businesses <= 0:
+        return
+    for candidate in candidates:
+        try:
+            try:
+                businesses = client.maps_local_pack(
+                    candidate.keyword,
+                    location_code=args.location_code,
+                    language_code=args.language_code,
+                    depth=args.maps_depth,
+                )
+            except RuntimeError:
+                businesses = client.maps_local_pack(
+                    candidate.keyword, location_code=args.location_code, language_code=args.language_code, depth=20
+                )
+        except RuntimeError as exc:
+            print(f"  maps {candidate.keyword}: {exc}", flush=True)
+            candidate.maps_liquidity_ok = None
+            continue
+        candidate.maps_businesses = len(businesses)
+        candidate.maps_liquidity_ok = len(businesses) >= args.maps_min_businesses
 
 
 def attach_serp(client: DataForSEOClient, candidates: list[Candidate], args: argparse.Namespace) -> None:
@@ -1701,7 +1998,7 @@ def attach_serp(client: DataForSEOClient, candidates: list[Candidate], args: arg
 
     for candidate in candidates:
         batch = results.get(candidate.keyword) or []
-        analyses = [analyze_serp(items, candidate.keyword) for items in batch if items]
+        analyses = [analyze_serp(items, candidate.keyword, lane=candidate.lane) for items in batch if items]
         if not analyses:
             continue
         candidate.serp_samples = analyses
@@ -1754,7 +2051,7 @@ def apply_authority(candidate: Candidate, authority: dict[str, dict[str, float]]
                 "organic_count": max(len(candidate.top_urls), 1),
             }
         ]
-    scored_samples = [(weak_serp_score(analysis, authority), analysis) for analysis in samples]
+    scored_samples = [(weak_serp_score(analysis, authority, lane=candidate.lane), analysis) for analysis in samples]
     worst, worst_analysis = min(scored_samples, key=lambda pair: pair[0]["weak_score"])
     _apply_analysis(candidate, worst_analysis)
     candidate.weak_score = worst["weak_score"]
@@ -1762,6 +2059,7 @@ def apply_authority(candidate: Candidate, authority: dict[str, dict[str, float]]
     candidate.top3_giants = worst.get("top3_giants", 0)
     candidate.beatable_count = worst["beatable_count"]
     candidate.indie_count = int(worst["indie_count"])
+    candidate.soft_aggregator_count = int(worst.get("soft_agg_count", 0))
     weak_values = [scored["weak_score"] for scored, _ in scored_samples]
     giant_values = [scored["giant_count"] for scored, _ in scored_samples]
     candidate.serp_weak_range = round(max(weak_values) - min(weak_values), 1)
@@ -1822,11 +2120,19 @@ def print_plan(seeds: list[str], args: argparse.Namespace) -> None:
         if args.clickstream_top:
             checks = max(args.clickstream_top, args.clickstream_checks)
             print(f"Clickstream finalist check: up to {checks} (~${checks * 0.09:.2f})")
-    print(
-        f"Model: base CTR {args.base_ctr or BASE_CTR:.0%}, p_fail {args.p_fail or P_FAIL:.0%}, "
-        f"RPM tiers {RPM_TIERS}, graduation >= {args.graduation_sessions} clicks at month "
-        f"{args.graduation_month}, lag {args.lag_months} months"
-    )
+    if args.lane == LEAD_GEN_LANE:
+        print(
+            f"Model: lead CTR {args.lead_ctr:.0%}, p_fail {args.lead_p_fail:.0%}, "
+            f"lead value ${args.lead_value or LEAD_GEN_DEFAULT_VALUE:.0f} (per-trade default), "
+            f"stage1 ${args.stage1_test_budget:.0f} test + domain, stage2 only on pass"
+        )
+        print(f"Maps liquidity: >= {args.maps_min_businesses} businesses per metro (~$0.002 each)")
+    else:
+        print(
+            f"Model: base CTR {args.base_ctr or BASE_CTR:.0%}, p_fail {args.p_fail or P_FAIL:.0%}, "
+            f"RPM tiers {RPM_TIERS}, graduation >= {args.graduation_sessions} clicks at month "
+            f"{args.graduation_month}, lag {args.lag_months} months"
+        )
 
 
 def print_table(candidates: list[Candidate], top: int) -> None:
@@ -1938,7 +2244,16 @@ def write_outputs(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Domain-level EV for exact-match utility domains.")
     parser.add_argument("--seeds", default="")
-    parser.add_argument("--lane", choices=("display", "b2b", "mixed", "archetype"), default="display")
+    parser.add_argument("--lane", choices=("display", "b2b", "mixed", "archetype", LEAD_GEN_LANE), default="display")
+    parser.add_argument("--lead-value", type=float, default=0.0, help="override per-trade lead value")
+    parser.add_argument("--lead-conv", type=float, default=0.0, help="override lead conversion rate")
+    parser.add_argument("--lead-ctr", type=float, default=0.08)
+    parser.add_argument("--lead-p-fail", type=float, default=0.45)
+    parser.add_argument("--stage1-test-budget", type=float, default=50.0)
+    parser.add_argument("--local-capture", type=float, default=0.35)
+    parser.add_argument("--maps-depth", type=int, default=100)
+    parser.add_argument("--maps-min-businesses", type=int, default=12)
+    parser.add_argument("--cluster-siblings", type=int, default=5)
     parser.add_argument("--archetypes", default="", help="comma list: display,document,directory,comparison,lookup")
     parser.add_argument("--sites", default="", help="comma list of operator domains for keywords_for_site discovery")
     parser.add_argument("--tag", default="")
@@ -1971,9 +2286,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--serp-wait", type=int, default=300)
     parser.add_argument("--cheap-pass", action="store_true")
     parser.add_argument("--lag-months", type=int, default=0)
-    parser.add_argument(
-        "--probe", action="store_true", help="label a calibration experiment PROBE instead of SKIP"
-    )
+    parser.add_argument("--probe", action="store_true", help="label a calibration experiment PROBE instead of SKIP")
     parser.add_argument("--debug-serp", action="store_true")
     parser.add_argument("--horizon", type=int, default=36)
     parser.add_argument("--build-hours", type=float, default=6.0)
@@ -2001,6 +2314,8 @@ def seeds_from(args: argparse.Namespace) -> list[str]:
         return list(B2B_SEEDS)
     if args.lane == "archetype":
         return list(ARCHETYPE_SEEDS)
+    if args.lane == LEAD_GEN_LANE:
+        return list(LEAD_GEN_SEEDS)
     if args.lane == "mixed":
         return list(DEFAULT_SEEDS) + list(B2B_SEEDS)
     return list(DEFAULT_SEEDS)
@@ -2040,6 +2355,8 @@ def main(argv: list[str] | None = None) -> int:
         f"({before - len(candidates)} bucketed variants merged)",
         flush=True,
     )
+    if args.lane == LEAD_GEN_LANE:
+        collapse_lead_gen_clusters(candidates, top=args.cluster_siblings)
     if not candidates:
         return 1
 
@@ -2051,9 +2368,7 @@ def main(argv: list[str] | None = None) -> int:
         free = set(prefilter_unregistered(names))
         before_dns = len(check_pool)
         check_pool = [
-            candidate
-            for candidate in check_pool
-            if any(f"{candidate.slug}{tld}" in free for tld in tld_list)
+            candidate for candidate in check_pool if any(f"{candidate.slug}{tld}" in free for tld in tld_list)
         ]
         print(
             f"DNS: {len(check_pool)}/{before_dns} keywords have an unregistered name ({len(names)} checked)",
@@ -2093,9 +2408,7 @@ def main(argv: list[str] | None = None) -> int:
             pmd_names = [f"{candidate.slug}{tld}" for candidate in pmd_pool for tld in tld_list]
             free = set(prefilter_unregistered(pmd_names))
             pmd_pool = [
-                candidate
-                for candidate in pmd_pool
-                if any(f"{candidate.slug}{tld}" in free for tld in tld_list)
+                candidate for candidate in pmd_pool if any(f"{candidate.slug}{tld}" in free for tld in tld_list)
             ]
         if pmd_pool:
             pmd_offers = assign_domains(pmd_pool, tld_list, max_price=args.max_price)
@@ -2149,6 +2462,13 @@ def main(argv: list[str] | None = None) -> int:
         write_outputs([], args, finalists=wanted)
         return 1
     print(f"Clickstream: {len(candidates)} finalists above {args.min_volume:.0f}/mo", flush=True)
+    if args.lane == LEAD_GEN_LANE:
+        attach_maps_liquidity(client, candidates, args)
+        liquid = sum(1 for candidate in candidates if candidate.maps_liquidity_ok)
+        print(
+            f"Maps liquidity: {liquid}/{len(candidates)} metros have >= {args.maps_min_businesses} businesses",
+            flush=True,
+        )
     candidates.sort(key=lambda candidate: candidate.volume * max(candidate.cpc, 0.3), reverse=True)
     candidates = candidates[: args.max_domains]
 

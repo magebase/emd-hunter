@@ -98,9 +98,7 @@ def test_clickstream_volumes_reads_real_query_demand():
             }
         ],
     }
-    assert _client(envelope).clickstream_volumes(["square footage converter"]) == {
-        "square footage converter": 183.0
-    }
+    assert _client(envelope).clickstream_volumes(["square footage converter"]) == {"square footage converter": 183.0}
 
 
 def test_tokenize_collapses_hyphenated_form_ids():
@@ -126,3 +124,42 @@ def test_keywords_for_site_normalizes_operator_queries():
     assert rows[0]["keyword"] == "lien waiver form"
     assert rows[0]["volume"] == 2400
     assert rows[0]["cpc"] == 1.4
+
+
+def test_maps_local_pack_normalizes_businesses():
+    envelope = {
+        "status_code": 20000,
+        "tasks": [
+            {
+                "status_code": 20000,
+                "result": [
+                    {
+                        "items": [
+                            {
+                                "type": "maps_search",
+                                "rank_group": 1,
+                                "title": "Express Septic",
+                                "url": "https://septicsystempumping.com/",
+                                "domain": "septicsystempumping.com",
+                                "rating": {"value": 4.9, "votes_count": 552},
+                                "place_id": "abc",
+                            },
+                            {"type": "maps_paid_item", "rank_group": 0, "title": "Ad"},
+                        ]
+                    }
+                ],
+            }
+        ],
+    }
+    rows = _client(envelope).maps_local_pack("septic pumping boise")
+    assert rows == [
+        {
+            "rank": 1,
+            "title": "Express Septic",
+            "url": "https://septicsystempumping.com/",
+            "domain": "septicsystempumping.com",
+            "rating": 4.9,
+            "votes": 552,
+            "place_id": "abc",
+        }
+    ]

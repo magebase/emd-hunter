@@ -975,8 +975,16 @@ def test_multi_sample_scores_the_worst_snapshot_and_flags_instability():
         **{f"small{i}.com": {"dr": 10, "rd": 50} for i in range(8)},
     }
     wall = _serp_analysis(
-        ["resume.io", "word.cloud.microsoft", "canva.com", "reddit.com",
-         "resumeworded.com", "resumegenius.com", "youtube.com", "enhancv.com"]
+        [
+            "resume.io",
+            "word.cloud.microsoft",
+            "canva.com",
+            "reddit.com",
+            "resumeworded.com",
+            "resumegenius.com",
+            "youtube.com",
+            "enhancv.com",
+        ]
     )
     open_serp = _serp_analysis([f"small{i}.com" for i in range(8)])
     candidate = make_candidate(keyword="ats friendly resume template", volume=17_464, domain_status="available")
@@ -1035,3 +1043,143 @@ def test_trademarked_brand_template_is_rejected():
     ok, reason = qualifies("avery label template", volume=23_198, cpc=1.08, min_volume=300, min_cpc=0.2)
     assert not ok
     assert reason == "brand/trademark token"
+
+
+# ---------------------------------------------------------------- lead-gen lane
+
+
+def test_lead_gen_lane_uses_stage1_option_and_lead_value():
+    candidate = hunter.Candidate(
+        keyword="septic pumping boise",
+        volume=400,
+        cpc=8.0,
+        slug="septicpumpingboise",
+        domain="septicpumpingboise.com",
+        tld=".com",
+        domain_status="available",
+        domain_price_usd=11.17,
+        weak_score=70.0,
+        giant_count=1,
+        serp_evidence=True,
+        phrase_exact=True,
+        lane="lead_gen",
+    )
+    hunter.score_candidate(
+        candidate,
+        hunter.parse_args(["--lane", "lead_gen", "--lead-value", "75"]),
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+    )
+    assert candidate.archetype == "lead_gen"
+    assert candidate.monthly_clicks == 11.2
+    assert candidate.monthly_revenue_usd == pytest.approx(67.2, abs=1.0)
+    assert candidate.ev_usd > 0
+
+
+def test_lead_gen_lane_rejects_template_and_low_volume():
+    assert hunter.qualifies("septic pumping boise", volume=200, cpc=1.0, min_volume=300, min_cpc=0.2, lane="lead_gen")[
+        0
+    ]
+    assert not hunter.qualifies(
+        "septic pumping template", volume=400, cpc=1.0, min_volume=300, min_cpc=0.2, lane="lead_gen"
+    )[0]
+    assert not hunter.qualifies(
+        "septic pumping boise", volume=100, cpc=1.0, min_volume=300, min_cpc=0.2, lane="lead_gen"
+    )[0]
+
+
+def test_soft_aggregators_are_beatable_only_in_lead_gen():
+    domains = ["yelp.com", "angi.com", "homeadvisor.com", "thumbtack.com", "boiseseptic.com"]
+    analysis = {
+        "domains": domains,
+        "urls": [f"https://{domain}/x" for domain in domains],
+        "titles": ["Septic pumping"] * 5,
+        "unoptimized": [False] * 5,
+        "title_match_rate": 1.0,
+        "forum_count": 0,
+        "forum_top3": False,
+        "aio": False,
+        "answer_box": False,
+        "unit_converter": False,
+        "paid_count": 0,
+        "stale_count": 0,
+        "bloated_count": 0,
+        "organic_count": 5,
+    }
+    authority = {
+        "yelp.com": {"dr": 90.0, "rd": 900000.0},
+        "angi.com": {"dr": 85.0, "rd": 700000.0},
+        "homeadvisor.com": {"dr": 85.0, "rd": 600000.0},
+        "thumbtack.com": {"dr": 85.0, "rd": 500000.0},
+        "boiseseptic.com": {"dr": 12.0, "rd": 40.0},
+    }
+    lead = hunter.weak_serp_score(analysis, authority, lane="lead_gen")
+    display = hunter.weak_serp_score(analysis, authority)
+    assert lead["giant_count"] == 0
+    assert lead["soft_agg_count"] == 4
+    assert lead["weak_score"] > display["weak_score"]
+
+
+def test_publisher_payout_defaults_are_not_contractor_ad_costs():
+    assert hunter.lead_value_for("septic pumping boise") == 14.0
+    assert hunter.lead_value_for("garage floor epoxy installers") == 30.0
+    assert hunter.lead_value_for("commercial hood cleaning") == 100.0
+
+
+def test_local_capture_scales_national_lead_volume():
+    candidate = hunter.Candidate(
+        keyword="garage floor epoxy installers",
+        volume=4576,
+        cpc=14.66,
+        slug="garagefloorepoxyinstallers",
+        lane="lead_gen",
+        domain="garagefloorepoxyinstallers.com",
+        tld=".com",
+        domain_status="available",
+        domain_price_usd=11.17,
+        weak_score=90.0,
+        giant_count=1,
+        serp_evidence=True,
+        phrase_exact=True,
+    )
+    hunter.score_candidate(
+        candidate,
+        hunter.parse_args(["--lane", "lead_gen", "--local-capture", "0.35"]),
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+    )
+    assert candidate.effective_volume == 1601.6
+
+
+def test_lead_gen_cluster_volume_sums_same_metro_variants():
+    base = dict(
+        cpc=8.0,
+        tld=".com",
+        domain_status="available",
+        serp_evidence=True,
+        phrase_exact=True,
+        lane="lead_gen",
+    )
+    candidates = [
+        hunter.Candidate(keyword="septic pumping boise", volume=300, slug="septicpumpingboise", **base),
+        hunter.Candidate(keyword="septic pumping boise cost", volume=200, slug="septicpumpingboisecost", **base),
+        hunter.Candidate(keyword="septic pumping nampa", volume=150, slug="septicpumpingnampa", **base),
+    ]
+    hunter.collapse_lead_gen_clusters(candidates)
+    assert candidates[0].cluster_volume == 500
+    assert candidates[1].cluster_volume == 500
+    assert candidates[2].cluster_volume == 150
+
+
+def test_synonym_gate_stems_ing_to_the_core_noun():
+    assert hunter.coverage_terms("subflooring repair") == {"subfloor"}
+    assert hunter.coverage_terms("roofing repair") == {"roof"}
+
+
+def test_lead_gen_accepts_a_28_char_exact_service_domain_with_ctr_haircut():
+    assert hunter.qualifies(
+        "garage floor epoxy installers", volume=4576, cpc=14.66, min_volume=300, min_cpc=0.2, lane="lead_gen"
+    )[0]
+    assert len(hunter.slugify("garage floor epoxy installers")) == 26

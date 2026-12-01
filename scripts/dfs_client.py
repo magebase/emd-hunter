@@ -858,6 +858,47 @@ class DataForSEOClient:
                 combined["status_code"] = resp["status_code"]
         return combined
 
+    def maps_local_pack(
+        self,
+        keyword: str,
+        location_code: int = DEFAULT_LOCATION_CODE,
+        language_code: str = DEFAULT_LANGUAGE_CODE,
+        depth: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Google Maps local pack (~$0.002 live): businesses + ranks + reviews.
+
+        Used as the lead-gen liquidity gate: a metro with fewer than ~12
+        active businesses cannot absorb rented leads, and the businesses at
+        Maps #5-#15 are the warmest buyers because they are locked out of the
+        top-3 pack.
+        """
+        envelope = self._post(
+            "/serp/google/maps/live/advanced",
+            [self._task(keyword, location_code, language_code, depth, None, None, None)],
+        )
+        businesses: list[dict[str, Any]] = []
+        for task in envelope.get("tasks") or []:
+            result_payload = task.get("result") or []
+            if isinstance(result_payload, dict):
+                result_payload = [result_payload]
+            for result_entry in result_payload:
+                for item in result_entry.get("items") or []:
+                    if item.get("type") != "maps_search":
+                        continue
+                    rating = item.get("rating") or {}
+                    businesses.append(
+                        {
+                            "rank": int(item.get("rank_group") or 0),
+                            "title": str(item.get("title") or ""),
+                            "url": str(item.get("url") or ""),
+                            "domain": str(item.get("domain") or ""),
+                            "rating": float(rating.get("value") or 0.0),
+                            "votes": int(rating.get("votes_count") or 0),
+                            "place_id": str(item.get("place_id") or ""),
+                        }
+                    )
+        return businesses
+
     def fetch_serp_live(
         self,
         keyword: str,
