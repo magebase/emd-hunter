@@ -444,7 +444,7 @@ def test_seasonality_finds_peak_and_launch_month():
 
 def test_calibration_file_overrides_defaults(tmp_path):
     path = tmp_path / "calibration.json"
-    path.write_text(json.dumps({"base_ctr": 0.041, "p_fail": 0.72, "rpm_tiers": {"adsterra_tier1": 2.2}}))
+    path.write_text(json.dumps({"base_ctr": 0.041, "p_fail": 0.72, "rpm_tiers": {"adsterra_generic": 2.2}}))
     loaded = load_calibration(str(path))
     assert loaded["base_ctr"] == pytest.approx(0.041)
     assert loaded["p_fail"] == pytest.approx(0.72)
