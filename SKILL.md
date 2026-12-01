@@ -45,6 +45,7 @@ python3 scripts/emd_hunter.py --cheap-pass              # availability/pricing o
 python3 scripts/emd_hunter.py --probe --tag "dec-2026-core"   # label a $11 data probe
 python3 scripts/emd_hunter.py --lane b2b --probe        # buyer-intent seeds, $35 affiliate tier
 python3 scripts/emd_hunter.py --lane archetype --clickstream-top 10   # templates, directories, comparisons
+python3 scripts/emd_hunter.py --sites "eforms.com,template.net" --archetypes document   # real operator queries
 python3 scripts/emd_hunter.py --seeds "roof pitch calculator" --max-serp 5
 ```
 
@@ -113,7 +114,7 @@ Verify every threshold at application time; networks change terms.
 
 **Graduation has a volume floor.** At 6% CTR, 5,000 clicks needs ~83,000 monthly searches (139,000 with an AI Overview). A 20–60k state EMD never graduates and stays on $3 Adsterra, which is why those rows model negative. Target tools with >100k volume if the graduation ramp is the thesis.
 
-Archetype floors are lower where the monetization is per-action, not per-impression: directory accepts 300/mo, document/comparison/lookup 500/mo, display 300/mo plus the graduation-volume logic above. Detection is deterministic: a document artifact (`invoice`, `waiver`, `lease`, `nda`, `resume`, ...) or a document modifier (`template`, `form`, `checklist`) wins first; then `directory`/`contractors`/`near me`; then `alternatives`/`vs`/`pricing`; then `lookup`/`codes`/`errors`.
+Archetype floors are lower where the monetization is per-action, not per-impression: directory accepts 300/mo, document/comparison/lookup 500/mo, display 300/mo plus the graduation-volume logic above. Detection is deterministic: a document artifact (`invoice`, `waiver`, `lease`, `nda`, `resume`, ...) or a document modifier (`template`, `checklist`, `tracker`, `spreadsheet`, `printable`) wins first; then `directory`/`contractors`/`near me`; then `alternatives`/`vs`/`pricing`; then `lookup`/`codes`/`errors`. Government/numbered forms (`i94 form`, `ds-11 form`) are free, not paid exports, so a bare `form` stays on the display/RPM path; only document artifacts (`invoice`, `waiver`, `lease`, `nda`, `resume`, ...) and `template`/`checklist`/`tracker`/`spreadsheet`/`printable` trigger the document model.
 
 `--probe` never turns a bad domain into a BUILD: it only labels a gate-passing domain with negative model EV as a calibration experiment. `--lane b2b` swaps the display seeds for buyer-intent seeds; `--lane mixed` combines them.
 

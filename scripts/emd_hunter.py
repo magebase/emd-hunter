@@ -98,6 +98,11 @@ ARCHETYPE_SEEDS = [
     "hvac error codes",
     "freight class lookup",
     "shed plans template",
+    "lien waiver form",
+    "lease addendum template",
+    "change order template",
+    "nda template",
+    "rental lease agreement template",
     "water damage restoration contractors",
     "stump removal calculator",
 ]
@@ -331,7 +336,7 @@ RPM_TIERS = {"affiliate_b2b": 35.0, "adsterra": 3.0}
 # RPMs only exist after graduating to a premium network (Journey by Mediavine).
 GRADUATION_RPM = {"home_garden": 10.0, "general": 6.0}
 ARCHETYPE_MODIFIERS = {
-    "document": {"template", "checklist", "form", "sample", "tracker", "spreadsheet", "printable"},
+    "document": {"template", "checklist", "tracker", "spreadsheet", "printable"},
     "directory": {"directory", "vendors", "contractors", "specialists"},
     "comparison": {"alternatives", "vs", "pricing", "comparison", "tools"},
     "lookup": {"lookup", "codes", "errors", "compatibility", "specs"},
@@ -685,7 +690,7 @@ def coverage_terms(keyword: str) -> set[str]:
     words = keyword.split()
     if not words or words[0] in STATE_CODES:
         return set()
-    return {words[0]}
+    return {words[0].replace("-", "").replace("_", "")}
 
 
 def phrase_terms(keyword: str) -> set[str]:
@@ -693,7 +698,7 @@ def phrase_terms(keyword: str) -> set[str]:
     words = keyword.split()
     if not words or words[0] in STATE_CODES:
         return set()
-    return {_stem(word) for word in words if word not in UTILITY_MODIFIERS}
+    return {_stem(word.replace("-", "").replace("_", "")) for word in words if word not in UTILITY_MODIFIERS}
 
 
 def title_signals(titles: list[str]) -> dict[str, int]:
@@ -1344,6 +1349,30 @@ def load_calibration(path: str) -> dict[str, Any]:
 
 
 def fetch_rows(client: DataForSEOClient, seeds: list[str], args: argparse.Namespace) -> list[dict[str, Any]]:
+    site_targets = [site.strip() for site in args.sites.split(",") if site.strip()]
+    if site_targets:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        rows: list[dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            futures = {
+                pool.submit(
+                    client.keywords_for_site,
+                    site,
+                    location_code=args.location_code,
+                    language_name="english" if args.language_code == "en" else args.language_code,
+                    limit=args.limit,
+                    min_volume=args.min_volume,
+                ): site
+                for site in site_targets
+            }
+            for future in as_completed(futures):
+                site = futures[future]
+                batch = future.result()
+                rows += batch
+                print(f"  {site}: {len(batch)} rows", flush=True)
+        return rows
+
     def ideas(seed_list: list[str]) -> list[dict[str, Any]]:
         return client.keyword_ideas(
             seed_list,
@@ -1546,7 +1575,14 @@ def print_debug(candidates: list[Candidate], authority: dict[str, dict[str, floa
 
 
 def print_plan(seeds: list[str], args: argparse.Namespace) -> None:
-    print(f"Seeds: {len(seeds)} -> 1 batched Labs keyword_ideas call (~$0.07 at limit 500)")
+    if args.sites:
+        sites = [site.strip() for site in args.sites.split(",") if site.strip()]
+        print(f"Sites: {len(sites)} -> {len(sites)} keywords_for_site call(s) (~${len(sites) * 0.07:.2f})")
+    else:
+        labs_calls = len(seeds) if len(seeds) > 3 else 1
+        print(f"Seeds: {len(seeds)} -> {labs_calls} Labs keyword_ideas call(s) (~${labs_calls * 0.07:.2f})")
+    if args.archetypes:
+        print(f"Archetype filter: {args.archetypes}")
     print("Exact-phrase volume: 1 Keywords Data batch (~$0.075 per 1,000 keywords)")
     cf_ready = bool(
         (os.environ.get("CLOUDFLARE_REGISTRAR_API_TOKEN") or os.environ.get("CLOUDFLARE_API_TOKEN"))
@@ -1667,6 +1703,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Domain-level EV for exact-match utility domains.")
     parser.add_argument("--seeds", default="")
     parser.add_argument("--lane", choices=("display", "b2b", "mixed", "archetype"), default="display")
+    parser.add_argument("--archetypes", default="", help="comma list: display,document,directory,comparison,lookup")
+    parser.add_argument("--sites", default="", help="comma list of operator domains for keywords_for_site discovery")
     parser.add_argument("--tag", default="")
     parser.add_argument("--limit", type=int, default=500)
     parser.add_argument("--exact", action="store_true")
@@ -1737,6 +1775,10 @@ def main(argv: list[str] | None = None) -> int:
     client = DataForSEOClient(login, password)
     rows = fetch_rows(client, seeds, args)
     candidates = build_candidates(rows, args)
+    if args.archetypes:
+        allowed = {value.strip() for value in args.archetypes.split(",") if value.strip()}
+        candidates = [candidate for candidate in candidates if archetype_for(candidate.keyword) in allowed]
+        print(f"Archetypes {sorted(allowed)}: {len(candidates)} candidates", flush=True)
     print(f"Labs: {len(candidates)} qualifying utility keywords", flush=True)
     if not candidates:
         print("No qualifying keywords. Lower --min-volume/--min-cpc or add seeds.")

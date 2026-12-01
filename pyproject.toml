@@ -1,6 +1,6 @@
 [project]
 name = "emd-hunter"
-version = "2.0.0"
+version = "2.1.0"
 description = "Hunt exact-match utility domains and rank them by expected value with a revenue projection."
 readme = "README.md"
 requires-python = ">=3.11"

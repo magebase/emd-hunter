@@ -539,8 +539,9 @@ def test_marginal_roi_is_skipped_even_when_ev_is_positive():
     candidate.title_match_rate = 0.0
     authority = {f"small{i}.com": {"dr": 10.0, "rd": 20.0} for i in range(10)}
     apply_authority(candidate, authority)
-    hunter.score_candidate(candidate, parse_args(["--graduation-rpm", "0"]), base_ctr=0.06, p_fail=0.65,
-                           rpm_tiers=hunter.RPM_TIERS)
+    hunter.score_candidate(
+        candidate, parse_args(["--graduation-rpm", "0"]), base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS
+    )
     assert candidate.ev_usd > 0
     assert candidate.roi_multiple < 1.0
     assert candidate.decision == "SKIP"
@@ -657,8 +658,7 @@ def test_probe_labels_a_negative_ev_calibration_experiment():
         item.title_match_rate = 0.0
         authority = {f"small{i}.com": {"dr": 10.0, "rd": 20.0} for i in range(10)}
         apply_authority(item, authority)
-        hunter.score_candidate(item, parse_args([]), base_ctr=0.06, p_fail=0.65,
-                               rpm_tiers=hunter.RPM_TIERS)
+        hunter.score_candidate(item, parse_args([]), base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
         return item
 
     strict = candidate()
@@ -666,8 +666,7 @@ def test_probe_labels_a_negative_ev_calibration_experiment():
     assert strict.decision == "SKIP"
 
     probe = candidate()
-    hunter.score_candidate(probe, parse_args(["--probe"]), base_ctr=0.06, p_fail=0.65,
-                           rpm_tiers=hunter.RPM_TIERS)
+    hunter.score_candidate(probe, parse_args(["--probe"]), base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
     assert probe.decision == "PROBE"
     assert "calibration probe" in probe.reason
 
@@ -721,10 +720,12 @@ def test_clickstream_gate_drops_google_ads_bucket_volume():
     fake_client = type(
         "FakeClient",
         (),
-        {"clickstream_volumes": lambda self, keywords, **kwargs: {
-            "square footage converter": 183.0,
-            "concrete calculator": 4_800.0,
-        }},
+        {
+            "clickstream_volumes": lambda self, keywords, **kwargs: {
+                "square footage converter": 183.0,
+                "concrete calculator": 4_800.0,
+            }
+        },
     )()
     bucket = make_candidate(keyword="square footage converter", volume=201_000)
     real = make_candidate(keyword="concrete calculator", volume=9_900)
@@ -757,9 +758,19 @@ def test_archetype_modifiers_and_lower_volume_floors_pass_qualifies():
 
 def test_document_archetype_pays_per_export_not_rpm():
     result = evaluate(
-        volume=20_000, cpc=1.0, aio=False, paid_count=0, answer_box=False, tld=".com",
-        domain_annual_usd=11.0, setup_cost_usd=371.0, base_ctr=0.06, p_fail=0.65,
-        rpm_tiers=hunter.RPM_TIERS, keyword="invoice template", tier="document",
+        volume=20_000,
+        cpc=1.0,
+        aio=False,
+        paid_count=0,
+        answer_box=False,
+        tld=".com",
+        domain_annual_usd=11.0,
+        setup_cost_usd=371.0,
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+        keyword="invoice template",
+        tier="document",
         revenue_per_click=0.09,
     )
     assert result["monthly_revenue_usd"] == pytest.approx(108.0)
@@ -768,10 +779,21 @@ def test_document_archetype_pays_per_export_not_rpm():
 
 def test_directory_archetype_caps_monthly_lead_revenue():
     result = evaluate(
-        volume=500_000, cpc=0.1, aio=False, paid_count=0, answer_box=False, tld=".com",
-        domain_annual_usd=11.0, setup_cost_usd=371.0, base_ctr=0.06, p_fail=0.65,
-        rpm_tiers=hunter.RPM_TIERS, keyword="contractors directory", tier="directory",
-        revenue_per_click=0.60, monthly_cap=900.0,
+        volume=500_000,
+        cpc=0.1,
+        aio=False,
+        paid_count=0,
+        answer_box=False,
+        tld=".com",
+        domain_annual_usd=11.0,
+        setup_cost_usd=371.0,
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+        keyword="contractors directory",
+        tier="directory",
+        revenue_per_click=0.60,
+        monthly_cap=900.0,
     )
     assert result["monthly_revenue_usd"] == pytest.approx(900.0)
     assert result["projection"][0]["revenue_usd"] == pytest.approx(900.0)
@@ -789,3 +811,27 @@ def test_write_outputs_records_unavailable_finalists(tmp_path):
     assert payload["candidates"] == []
     assert payload["finalists"][0]["domain_reason"] == "domain_unavailable"
     assert payload["finalists"][0]["archetype"] == "document"
+
+
+def test_government_form_is_display_not_paid_export():
+    assert hunter.archetype_for("ds-11 form") == "display"
+    assert hunter.archetype_for("i94 form") == "display"
+    assert hunter.archetype_for("invoice template") == "document"
+    assert hunter.archetype_for("lien waiver form") == "document"
+
+
+def test_hyphenated_core_noun_matches_unhyphenated_title():
+    assert hunter.coverage_terms("ds-11 form") == {"ds11"}
+    analysis = hunter.analyze_serp(
+        [
+            {
+                "type": "organic",
+                "title": "DS11 Application",
+                "url": "https://travel.state.gov/ds11",
+                "domain": "travel.state.gov",
+            },
+            {"type": "organic", "title": "Form DS-11", "url": "https://example.com/ds-11", "domain": "example.com"},
+        ],
+        "ds-11 form",
+    )
+    assert analysis["core_present"] is True

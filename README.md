@@ -17,6 +17,7 @@ python3 scripts/emd_hunter.py --cheap-pass
 python3 scripts/emd_hunter.py --probe
 python3 scripts/emd_hunter.py --lane b2b --probe
 python3 scripts/emd_hunter.py --lane archetype --clickstream-top 10
+python3 scripts/emd_hunter.py --sites "eforms.com,template.net" --archetypes document
 python3 scripts/calibrate.py --csv actuals.csv
 ```
 
@@ -54,7 +55,7 @@ Google Ads volume is not demand. `square footage converter` shows 201,000 in Goo
 
 Adsterra's auction is GEO/device/format/CPA driven, so there is no Home & Garden premium on Adsterra itself. The contextual upside arrives only after qualifying for a premium network: Journey by Mediavine (5,000 Tier-1 sessions, 4-month domain, GA4), Raptive (25,000 pageviews), Full Mediavine ($5,000/year revenue). Verify thresholds at application time. Graduation also has a volume floor: at 6% CTR, 5,000 clicks needs ~83,000 monthly searches (139,000 with an AI Overview); smaller EMDs stay on $3 Adsterra.
 
-SERP weakness is domain-level: every top-10 root domain is checked for referring domains and rank (3 bulk Backlinks calls). 8+ DR 60+ giants is an automatic SKIP; the weak score rewards low-authority slots, forum results, missing title matches, an indie tool in the top 5, and stale/bloated titles, while penalizing AI Overviews, answer boxes, Google's unit converter and paid-heavy SERPs.
+SERP weakness is domain-level: every top-10 root domain is checked for referring domains and rank (3 bulk Backlinks calls). 8+ DR 60+ giants is an automatic SKIP; the weak score rewards low-authority slots, forum results, missing title matches, an indie tool in the top 5, and stale/bloated titles, while penalizing AI Overviews, answer boxes, Google's unit converter and paid-heavy SERPs. Government/numbered forms are free, so `i94 form` and `ds-11 form` stay on the display path; the document model needs an artifact (`invoice`, `waiver`, `lease`, `nda`, `resume`) or a template/checklist/tracker/spreadsheet/printable.
 
 Availability comes from the Cloudflare Registrar **Check** endpoint (registrable, tier, reason, registration and renewal price; 20 domains per call). Registration is never called. A definitive `registrable: false` — including `domain_premium` — is final; RDAP is attempted only after an API/auth failure. Without a registrar-scoped token the hunter falls back to RDAP and an estimated price.
 

@@ -101,3 +101,28 @@ def test_clickstream_volumes_reads_real_query_demand():
     assert _client(envelope).clickstream_volumes(["square footage converter"]) == {
         "square footage converter": 183.0
     }
+
+
+def test_tokenize_collapses_hyphenated_form_ids():
+    from dfs_client import tokenize
+
+    assert "i94" in tokenize("I-94 Form")
+    assert tokenize("I-94") == tokenize("i94")
+
+
+def test_keywords_for_site_normalizes_operator_queries():
+    envelope = {
+        "status_code": 20000,
+        "tasks": [
+            {
+                "status_code": 20000,
+                "result": [
+                    {"items": [{"keyword": "lien waiver form", "keyword_info": {"search_volume": 2400, "cpc": 1.4}}]}
+                ],
+            }
+        ],
+    }
+    rows = _client(envelope).keywords_for_site("eforms.com", min_volume=100)
+    assert rows[0]["keyword"] == "lien waiver form"
+    assert rows[0]["volume"] == 2400
+    assert rows[0]["cpc"] == 1.4

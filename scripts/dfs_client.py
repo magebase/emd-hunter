@@ -180,7 +180,10 @@ def resolve_credentials(
 
 
 def _tokenize(query: str) -> set[str]:
-    return {tok for tok in query.lower().split() if tok}
+    # Form IDs are written both "I-94" and "i94"; collapse separators so the
+    # core-noun gate does not read a hyphen as a different keyword.
+    text = query.lower().replace("-", "").replace("_", "")
+    return {tok.strip(".,()[]:;\"'") for tok in text.split() if tok.strip(".,()[]:;\"'")}
 
 
 _DOMAIN_LABEL_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$")
@@ -635,6 +638,40 @@ class DataForSEOClient:
         ]
         data = self._post("/dataforseo_labs/google/keyword_ideas/live", payload)
         _raise_on_task_errors(data, "keyword_ideas")
+        items: list[dict[str, Any]] = []
+        for task in data.get("tasks") or []:
+            for result in task.get("result") or []:
+                items.extend(result.get("items") or [])
+        return _normalize_labs_items(items)
+
+    def keywords_for_site(
+        self,
+        target: str,
+        *,
+        location_code: int = 2840,
+        language_name: str = "english",
+        limit: int = 500,
+        min_volume: int = 10,
+        include_serp_info: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Labs keywords_for_site/live: queries a real operator already ranks for.
+
+        Better than seed expansion for archetype discovery: template/directory
+        sites surface the long-tail phrasings that have actual demand, including
+        variants a keyword_ideas call never invents.
+        """
+        payload = [
+            {
+                "target": target.strip(),
+                "location_code": location_code,
+                "language_name": language_name,
+                "limit": limit,
+                "include_serp_info": include_serp_info,
+                "filters": [["keyword_info.search_volume", ">", max(0, min_volume - 1)]],
+            }
+        ]
+        data = self._post("/dataforseo_labs/google/keywords_for_site/live", payload)
+        _raise_on_task_errors(data, "keywords_for_site")
         items: list[dict[str, Any]] = []
         for task in data.get("tasks") or []:
             for result in task.get("result") or []:
