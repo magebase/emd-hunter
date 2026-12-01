@@ -1,0 +1,18 @@
+[project]
+name = "emd-hunter"
+version = "1.0.0"
+description = "Hunt exact-match utility domains and rank them by expected value with a revenue projection."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

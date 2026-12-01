@@ -1,0 +1,66 @@
+"""Vendored DataForSEO client contract (the only external dependency of the hunter)."""
+
+from __future__ import annotations
+
+import pytest
+from dfs_client import DataForSEOClient, _item_domain, estimate_serp_cost, resolve_credentials
+
+
+def _client(envelope):
+    return DataForSEOClient("login", "password", transport=lambda *args, **kwargs: envelope)
+
+
+def test_labs_items_normalize_volume_cpc_and_difficulty():
+    envelope = {
+        "status_code": 20000,
+        "tasks": [
+            {
+                "status_code": 20000,
+                "result": [
+                    {
+                        "items": [
+                            {
+                                "keyword": "ny payroll calculator",
+                                "keyword_info": {"search_volume": 33100, "cpc": 11.04},
+                                "keyword_properties": {"keyword_difficulty": 0},
+                            }
+                        ]
+                    }
+                ],
+            }
+        ],
+    }
+    rows = _client(envelope).keyword_ideas(["ny payroll calculator"], limit=10)
+    assert rows == [
+        {
+            "keyword": "ny payroll calculator",
+            "volume": 33100.0,
+            "difficulty": 0,
+            "cpc": 11.04,
+            "serp_items": [],
+        }
+    ]
+
+
+def test_failed_task_is_an_error_not_empty_data():
+    envelope = {
+        "status_code": 20000,
+        "tasks": [{"status_code": 40501, "status_message": "Invalid Field: 'keyword'."}],
+    }
+    with pytest.raises(RuntimeError, match="40501"):
+        _client(envelope).keyword_ideas(["x"], limit=10)
+
+
+def test_item_domain_resolves_google_redirects_from_breadcrumb():
+    assert _item_domain({"domain": "reddit.com"}) == "reddit.com"
+    assert _item_domain({"domain": "google.com", "breadcrumb": "https://www.reddit.com › r/finance"}) == "reddit.com"
+    assert _item_domain({"domain": "google.com", "url": "https://google.com/goto?url=x"}) == ""
+
+
+def test_serp_cost_is_three_x_cheaper_in_queue_mode():
+    assert estimate_serp_cost(1000, "queue") == pytest.approx(0.60)
+    assert estimate_serp_cost(1000, "live") == pytest.approx(2.00)
+
+
+def test_explicit_credentials_win():
+    assert resolve_credentials("a@example.com", "secret") == ("a@example.com", "secret")
