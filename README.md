@@ -75,6 +75,8 @@ Availability comes from the Cloudflare Registrar **Check** endpoint (registrable
 
 Three archetype sweeps on 2026-12-01 found every available `.com` at scale already taken: 970 candidates -> 935 exact -> 10 clickstream-valid -> 0 available. The binding constraint is domain inventory, not scoring. `--owned-domain` compares the same page on an existing hub (no purchase, lower `p_fail`) and emits `BUILD-OWNED` when that wins.
 
+SERP snapshots are unstable. The hunter fetches **3 live samples** (`--serp-samples`), scores the worst, and marks the row `WATCH` when the weak score moves >= 20 points or the giant count moves >= 3. Two or more giants in positions 1-3 cut the weak score by 30%; a slug over 24 characters is skipped as a mobile-SERP liability. On 2026-12-01 `ats friendly resume template` scored 65.6 / 41.6 / 65.6 with 4-5 giants; an earlier single snapshot showed 8 giants, which is exactly why one snapshot is not a buy signal.
+
 ## Gates
 
 - SKIP: unavailable, premium, unsupported, over budget, Wayback spam, synonym bucket, 8+ giants, EV ≤ 0, ROI < 1×

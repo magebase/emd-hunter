@@ -46,6 +46,7 @@ python3 scripts/emd_hunter.py --probe --tag "dec-2026-core"   # label a $11 data
 python3 scripts/emd_hunter.py --lane b2b --probe        # buyer-intent seeds, $35 affiliate tier
 python3 scripts/emd_hunter.py --lane archetype --clickstream-top 10   # templates, directories, comparisons
 python3 scripts/emd_hunter.py --sites "eforms.com,template.net" --archetypes document   # real operator queries
+python3 scripts/emd_hunter.py --serp-samples 3 --debug-serp   # audit snapshot variance before buying
 python3 scripts/emd_hunter.py --seeds "roof pitch calculator" --max-serp 5
 ```
 
@@ -53,6 +54,8 @@ Credentials:
 - `DATAFORSEO_LOGIN` / `DATAFORSEO_PASSWORD` (or `DFS_*`) in the environment or `.env.credentials`; set `DATAFORSEO_ENV_DIR` when running from outside the repo.
 - `CLOUDFLARE_REGISTRAR_API_TOKEN` + `CLOUDFLARE_REGISTRAR_ACCOUNT_ID` (Registrar: Read is enough) — preferred, so the broad account token is never widened. Falls back to `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`. Without either it falls back to RDAP + an estimated price.
 - The Registrar **Check** endpoint is used only: `POST /accounts/{account_id}/registrar/domain-check`, up to 20 domains per call. It returns `registrable`, `tier`, `reason`, `registration_cost` and `renewal_cost`. Registration is never called.
+
+**Registrar credentials:** `CLOUDFLARE_API_TOKEN` (Registrar: Read) plus `CLOUDFLARE_ACCOUNT_ID` in the environment or `.env.credentials`. The account ID is not secret; without it the client reports "no credentials" and falls back to RDAP estimates. Verified 2026-12-01: the existing user token returns exact registration/renewal prices and `domain_unavailable` for taken names.
 
 **Fallback rule:** RDAP is used only when the API fails (missing token, 403, network). A definitive `registrable: false` — including `reason: domain_premium` or `domain_unavailable` — is final. A successful answer that omits a domain means `unsupported`, not "try RDAP".
 
@@ -69,7 +72,7 @@ Output: `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}`. The JSON carr
 | 5 | **DNS NS prefilter** for up to `--max-check` names (default 80) | free | registered names dropped before RDAP/clickstream |
 | 6 | Cloudflare Registrar check (batch) | free | registrable, standard tier, ≤ `--max-price` |
 | 7 | **Clickstream finalist check on available names only** (top `--clickstream-top`) | ~$0.09 each | real demand; bucket mismatch = SKIP |
-| 8 | SERP top-10 for available only (advanced endpoint) | $0.002 each | — |
+| 8 | SERP top-10 for available only, 3 live samples (advanced) | $0.002 each | worst snapshot scored; unstable = WATCH |
 | 9 | Authority: 3 bulk Backlinks calls for every organic root domain | ~$0.07 | 8+ giants = SKIP |
 | 10 | Wayback CDX spam check | free | spam = SKIP |
 | 11 | Core-noun/phrase check, SERP-overlap clustering, EV | free | BUILD/WATCH/PROBE/SKIP |
@@ -109,6 +112,10 @@ exit    = --exit-multiple N adds N × final-month revenue (clean monetization on
 paid    = 3+ top ads: ×0.7 display | ×0.9 directory/comparison (buyers are bidding)
 forum   = forum/UGC in top 3: +5 weak score
 year    = 2019-2035 in the keyword: SKIP (never bake a year into a domain)
+length  = slug > 24 chars: SKIP (truncated on mobile)
+SERP    = 3 live samples (--serp-samples); the WORST is scored
+top3    = 2+ giants in positions 1-3: weak x0.7
+unstable= weak range >= 20 or giant range >= 3 across samples: WATCH, re-run
 ```
 
 Clicks are used as a sessions proxy: a single-purpose tool page is usually one session per organic click.

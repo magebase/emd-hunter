@@ -1061,6 +1061,7 @@ def analyze_serp(items: list[dict[str, Any]], keyword: str) -> dict[str, Any]:
 def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, float]]) -> dict[str, Any]:
     giant_count = 0
     beatable_count = 0
+    top3_giants = 0
     for index, domain in enumerate(analysis["domains"]):
         if not domain:
             continue
@@ -1070,6 +1071,8 @@ def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, flo
         rd = float(row.get("rd", 0.0))
         if dr >= GIANT_DR or rd >= GIANT_RD:
             giant_count += 1
+            if index < 3:
+                top3_giants += 1
         is_forum = any(forum in root for forum in FORUM_DOMAINS)
         unoptimized = analysis["unoptimized"][index] if index < len(analysis["unoptimized"]) else False
         if is_forum or rd < BEATABLE_RD or dr < BEATABLE_DR or unoptimized:
@@ -1102,9 +1105,14 @@ def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, flo
         score *= 0.4
     elif giant_count >= 4:
         score *= 0.7
+    if top3_giants >= 2:
+        # Positions 1-3 take most clicks; a giant there closes the SERP even
+        # when positions 4-10 are weak.
+        score *= 0.7
     return {
         "weak_score": round(clamp(score, 0.0, 100.0), 1),
         "giant_count": giant_count,
+        "top3_giants": top3_giants,
         "beatable_count": beatable_count,
         "indie_count": indie_count,
     }
@@ -1192,6 +1200,12 @@ class Candidate:
     price_source: str = ""
     premium: bool = False
     serp_evidence: bool = False
+    serp_samples: list[dict[str, Any]] = field(default_factory=list)
+    serp_sample_count: int = 0
+    serp_unstable: bool = False
+    serp_weak_range: float = 0.0
+    serp_giant_range: int = 0
+    top3_giants: int = 0
     top_urls: list[str] = field(default_factory=list)
     top_domain_list: list[str] = field(default_factory=list)
     top_titles: list[str] = field(default_factory=list)
@@ -1344,6 +1358,11 @@ def score_candidate(
         candidate.decision, candidate.reason = "SKIP", f"domain {candidate.domain_status}"
     elif candidate.premium:
         candidate.decision, candidate.reason = "SKIP", "premium domain"
+    elif len(candidate.slug) > args.max_domain_length:
+        candidate.decision = "SKIP"
+        candidate.reason = (
+            f"slug {len(candidate.slug)} chars > {args.max_domain_length}: truncated on mobile SERPs"
+        )
     elif candidate.wayback_spam:
         candidate.decision, candidate.reason = "SKIP", f"wayback spam: {', '.join(candidate.wayback_spam[:3])}"
     elif candidate.synonym_bucket:
@@ -1353,6 +1372,12 @@ def score_candidate(
         candidate.decision, candidate.reason = "WATCH", "no SERP evidence (rerun with --serp-mode live)"
     elif candidate.giant_count >= 8:
         candidate.decision, candidate.reason = "SKIP", f"{candidate.giant_count}/10 giants hold the SERP"
+    elif candidate.serp_unstable:
+        candidate.decision = "WATCH"
+        candidate.reason = (
+            f"SERP unstable across {candidate.serp_sample_count} samples: weak range "
+            f"{candidate.serp_weak_range:.0f}, giant range {candidate.serp_giant_range}; re-run before buying"
+        )
     elif candidate.weak_score < args.min_weak_score:
         candidate.decision = "WATCH"
         candidate.reason = f"weak score {candidate.weak_score:.0f} < {args.min_weak_score}"
@@ -1555,10 +1580,35 @@ def verify_exact_volumes(
     return verified
 
 
+def _apply_analysis(candidate: Candidate, analysis: dict[str, Any]) -> None:
+    candidate.serp_evidence = True
+    candidate.top_urls = analysis.get("urls") or []
+    candidate.top_domain_list = analysis["domains"]
+    candidate.top_titles = analysis["titles"]
+    candidate.unoptimized_flags = analysis["unoptimized"]
+    candidate.title_match_rate = round(analysis["title_match_rate"], 3)
+    candidate.aio = analysis["aio"]
+    candidate.answer_box = analysis["answer_box"]
+    candidate.unit_converter = analysis["unit_converter"]
+    candidate.item_types = dict(analysis.get("item_types") or {})
+    candidate.paid_count = analysis["paid_count"]
+    candidate.forum_count = analysis["forum_count"]
+    candidate.forum_top3 = bool(analysis.get("forum_top3"))
+    candidate.core_present = bool(analysis.get("core_present", True))
+    candidate.synonym_bucket = not candidate.core_present
+    candidate.phrase_exact = bool(analysis.get("phrase_exact", True))
+    candidate.core_noun = ", ".join(sorted(coverage_terms(candidate.keyword)))
+    candidate.stale_count = int(analysis["stale_count"])
+    candidate.bloated_count = int(analysis["bloated_count"])
+    candidate.top_domains = ", ".join(analysis["domains"][:3])
+
+
 def attach_serp(client: DataForSEOClient, candidates: list[Candidate], args: argparse.Namespace) -> None:
     if not candidates or args.serp_mode == "off":
         return
     keywords = [candidate.keyword for candidate in candidates]
+    sample_count = max(1, args.serp_samples)
+    results: dict[str, list[list[dict[str, Any]]]] = {}
     if args.serp_mode == "queue":
         response = client.post_serp_tasks(keywords, depth=10, tag="emd-hunter")
         task_ids = {str(task.get("id", "")) for task in response.get("tasks") or []}
@@ -1572,51 +1622,44 @@ def attach_serp(client: DataForSEOClient, candidates: list[Candidate], args: arg
             if len(fetched) >= len(keywords):
                 break
             time.sleep(15)
-        results = fetched
+        results = {keyword: [items] for keyword, items in fetched.items() if items}
     else:
-        results = {}
         for keyword in keywords:
-            entries = client.fetch_serp_live(
-                keyword, location_code=args.location_code, language_code=args.language_code, depth=10, advanced=True
-            )
-            items: list[dict[str, Any]] = []
-            for entry in entries:
-                items.extend(entry.get("items") or [])
-            results[keyword] = items
+            samples: list[list[dict[str, Any]]] = []
+            for _ in range(sample_count):
+                entries = client.fetch_serp_live(
+                    keyword,
+                    location_code=args.location_code,
+                    language_code=args.language_code,
+                    depth=10,
+                    advanced=True,
+                )
+                items: list[dict[str, Any]] = []
+                for entry in entries:
+                    items.extend(entry.get("items") or [])
+                if items:
+                    samples.append(items)
+            if samples:
+                results[keyword] = samples
 
     for candidate in candidates:
-        items = results.get(candidate.keyword) or []
-        if not items:
+        batch = results.get(candidate.keyword) or []
+        analyses = [analyze_serp(items, candidate.keyword) for items in batch if items]
+        if not analyses:
             continue
-        analysis = analyze_serp(items, candidate.keyword)
-        candidate.serp_evidence = True
-        candidate.top_urls = analysis["urls"]
-        candidate.top_domain_list = analysis["domains"]
-        candidate.top_titles = analysis["titles"]
-        candidate.unoptimized_flags = analysis["unoptimized"]
-        candidate.title_match_rate = round(analysis["title_match_rate"], 3)
-        candidate.aio = analysis["aio"]
-        candidate.answer_box = analysis["answer_box"]
-        candidate.unit_converter = analysis["unit_converter"]
-        candidate.item_types = dict(analysis["item_types"])
-        candidate.paid_count = analysis["paid_count"]
-        candidate.forum_count = analysis["forum_count"]
-        candidate.forum_top3 = bool(analysis.get("forum_top3"))
-        candidate.core_present = bool(analysis["core_present"])
-        candidate.synonym_bucket = not analysis["core_present"]
-        candidate.phrase_exact = bool(analysis["phrase_exact"])
-        candidate.core_noun = ", ".join(sorted(coverage_terms(candidate.keyword)))
-        candidate.stale_count = int(analysis["stale_count"])
-        candidate.bloated_count = int(analysis["bloated_count"])
-        candidate.top_domains = ", ".join(analysis["domains"][:3])
+        candidate.serp_samples = analyses
+        candidate.serp_sample_count = len(analyses)
+        _apply_analysis(candidate, analyses[0])
 
 
 def attach_authority(client: DataForSEOClient, candidates: list[Candidate]) -> dict[str, dict[str, float]]:
     roots: set[str] = set()
     for candidate in candidates:
-        for domain in candidate.top_domain_list:
-            if domain:
-                roots.add(root_domain(domain))
+        samples = candidate.serp_samples or [{"domains": candidate.top_domain_list}]
+        for analysis in samples:
+            for domain in analysis.get("domains") or []:
+                if domain:
+                    roots.add(root_domain(domain))
     if not roots:
         return {}
     ranks = client.bulk_ranks(sorted(roots))
@@ -1635,25 +1678,38 @@ def attach_authority(client: DataForSEOClient, candidates: list[Candidate]) -> d
 def apply_authority(candidate: Candidate, authority: dict[str, dict[str, float]]) -> None:
     if not candidate.serp_evidence:
         return
-    analysis = {
-        "domains": candidate.top_domain_list,
-        "titles": candidate.top_titles,
-        "unoptimized": candidate.unoptimized_flags,
-        "title_match_rate": candidate.title_match_rate,
-        "forum_count": candidate.forum_count,
-        "aio": candidate.aio,
-        "answer_box": candidate.answer_box,
-        "unit_converter": candidate.unit_converter,
-        "paid_count": candidate.paid_count,
-        "stale_count": candidate.stale_count,
-        "bloated_count": candidate.bloated_count,
-        "organic_count": max(len(candidate.top_urls), 1),
-    }
-    scored = weak_serp_score(analysis, authority)
-    candidate.weak_score = scored["weak_score"]
-    candidate.giant_count = scored["giant_count"]
-    candidate.beatable_count = scored["beatable_count"]
-    candidate.indie_count = int(scored["indie_count"])
+    samples = candidate.serp_samples
+    if not samples:
+        samples = [
+            {
+                "domains": candidate.top_domain_list,
+                "titles": candidate.top_titles,
+                "unoptimized": candidate.unoptimized_flags,
+                "title_match_rate": candidate.title_match_rate,
+                "forum_count": candidate.forum_count,
+                "forum_top3": candidate.forum_top3,
+                "aio": candidate.aio,
+                "answer_box": candidate.answer_box,
+                "unit_converter": candidate.unit_converter,
+                "paid_count": candidate.paid_count,
+                "stale_count": candidate.stale_count,
+                "bloated_count": candidate.bloated_count,
+                "organic_count": max(len(candidate.top_urls), 1),
+            }
+        ]
+    scored_samples = [(weak_serp_score(analysis, authority), analysis) for analysis in samples]
+    worst, worst_analysis = min(scored_samples, key=lambda pair: pair[0]["weak_score"])
+    _apply_analysis(candidate, worst_analysis)
+    candidate.weak_score = worst["weak_score"]
+    candidate.giant_count = worst["giant_count"]
+    candidate.top3_giants = worst.get("top3_giants", 0)
+    candidate.beatable_count = worst["beatable_count"]
+    candidate.indie_count = int(worst["indie_count"])
+    weak_values = [scored["weak_score"] for scored, _ in scored_samples]
+    giant_values = [scored["giant_count"] for scored, _ in scored_samples]
+    candidate.serp_weak_range = round(max(weak_values) - min(weak_values), 1)
+    candidate.serp_giant_range = max(giant_values) - min(giant_values)
+    candidate.serp_unstable = candidate.serp_weak_range >= 20 or candidate.serp_giant_range >= 3
 
 
 def print_debug(candidates: list[Candidate], authority: dict[str, dict[str, float]]) -> None:
@@ -1663,7 +1719,9 @@ def print_debug(candidates: list[Candidate], authority: dict[str, dict[str, floa
             continue
         print(
             f"\n[{candidate.keyword}] -> {candidate.domain} | weak {candidate.weak_score} "
-            f"| giants {candidate.giant_count} | indie {candidate.indie_count}"
+            f"| giants {candidate.giant_count} | top3 {candidate.top3_giants} "
+            f"| samples {candidate.serp_sample_count} (weak range {candidate.serp_weak_range:.0f}) "
+            f"| indie {candidate.indie_count}"
         )
         print(
             f"  core='{candidate.core_noun}' present={candidate.core_present} "
@@ -1838,6 +1896,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--min-cpc", type=float, default=0.2)
     parser.add_argument("--tlds", default=".com,.org,.io")
     parser.add_argument("--max-price", type=float, default=15.0)
+    parser.add_argument("--max-domain-length", type=int, default=24, help="slug chars before the TLD")
     parser.add_argument("--owned-domain", default="", help="compare against an existing owned hub")
     parser.add_argument("--owned-p-fail", type=float, default=0.35)
     parser.add_argument("--owned-ctr-mult", type=float, default=1.3)
@@ -1847,6 +1906,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--no-dns-prefilter", dest="dns_prefilter", action="store_false")
     parser.add_argument("--max-serp", type=int, default=10)
     parser.add_argument("--serp-mode", choices=("live", "queue", "off"), default="live")
+    parser.add_argument("--serp-samples", type=int, default=3, help="live SERP snapshots per keyword; worst is scored")
     parser.add_argument("--serp-wait", type=int, default=300)
     parser.add_argument("--cheap-pass", action="store_true")
     parser.add_argument("--lag-months", type=int, default=0)

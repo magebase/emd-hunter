@@ -931,3 +931,72 @@ def test_dns_prefilter_detects_registered_names():
     assert hunter.dns_has_ns("registered.com", opener=opener) is True
     assert hunter.dns_has_ns("free.com", opener=opener) is False
     assert hunter.prefilter_unregistered(["registered.com", "free.com"], opener=opener) == ["free.com"]
+
+
+def _serp_analysis(domains):
+    return analyze_serp(
+        [
+            {
+                "type": "organic",
+                "title": f"ATS friendly resume template {domain}",
+                "url": f"https://{domain}/ats-template",
+                "domain": domain,
+            }
+            for domain in domains
+        ],
+        "ats friendly resume template",
+    )
+
+
+def test_two_giants_in_top3_lower_the_weak_score():
+    authority = {
+        "giant1.com": {"dr": 70, "rd": 10_000},
+        "giant2.com": {"dr": 70, "rd": 10_000},
+        **{f"small{i}.com": {"dr": 10, "rd": 50} for i in range(6)},
+    }
+    top3 = _serp_analysis(["giant1.com", "giant2.com", *[f"small{i}.com" for i in range(6)]])
+    deep = _serp_analysis([f"small{i}.com" for i in range(6)] + ["giant1.com", "giant2.com"])
+    top3_score = hunter.weak_serp_score(top3, authority)
+    deep_score = hunter.weak_serp_score(deep, authority)
+    assert top3_score["top3_giants"] == 2
+    assert top3_score["weak_score"] < deep_score["weak_score"]
+
+
+def test_multi_sample_scores_the_worst_snapshot_and_flags_instability():
+    authority = {
+        "resume.io": {"dr": 41.9, "rd": 32_342},
+        "cloud.microsoft": {"dr": 67.7, "rd": 303_669},
+        "canva.com": {"dr": 69.1, "rd": 518_761},
+        "reddit.com": {"dr": 80.0, "rd": 1_643_026},
+        "resumeworded.com": {"dr": 37.4, "rd": 12_584},
+        "resumegenius.com": {"dr": 44.7, "rd": 53_228},
+        "youtube.com": {"dr": 100.0, "rd": 17_893_568},
+        "enhancv.com": {"dr": 41.9, "rd": 30_933},
+        **{f"small{i}.com": {"dr": 10, "rd": 50} for i in range(8)},
+    }
+    wall = _serp_analysis(
+        ["resume.io", "word.cloud.microsoft", "canva.com", "reddit.com",
+         "resumeworded.com", "resumegenius.com", "youtube.com", "enhancv.com"]
+    )
+    open_serp = _serp_analysis([f"small{i}.com" for i in range(8)])
+    candidate = make_candidate(keyword="ats friendly resume template", volume=17_464, domain_status="available")
+    candidate.serp_evidence = True
+    candidate.serp_samples = [open_serp, wall]
+    candidate.serp_sample_count = 2
+    apply_authority(candidate, authority)
+    assert candidate.giant_count == 8
+    assert candidate.serp_unstable is True
+    assert candidate.serp_weak_range >= 20
+
+
+def test_overlong_slug_is_skipped_before_ev():
+    candidate = make_candidate(keyword="ats friendly resume template", volume=17_464)
+    candidate.slug = "atsfriendlyresumetemplate"
+    candidate.domain_status = "available"
+    candidate.serp_evidence = True
+    candidate.weak_score = 90
+    candidate.giant_count = 2
+    args = parse_args([])
+    scored = hunter.score_candidate(candidate, args, base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
+    assert scored.decision == "SKIP"
+    assert "truncated on mobile" in scored.reason
