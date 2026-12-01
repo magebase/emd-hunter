@@ -1493,7 +1493,11 @@ def fetch_rows(client: DataForSEOClient, seeds: list[str], args: argparse.Namesp
             futures = {pool.submit(ideas, [seed]): seed for seed in seeds}
             for future in as_completed(futures):
                 seed = futures[future]
-                batch = future.result()
+                try:
+                    batch = future.result()
+                except Exception as exc:
+                    print(f"  {seed}: FAILED ({exc})", flush=True)
+                    continue
                 rows += batch
                 print(f"  {seed}: {len(batch)} rows", flush=True)
     else:
