@@ -18,6 +18,7 @@ python3 scripts/emd_hunter.py --probe
 python3 scripts/emd_hunter.py --lane b2b --probe
 python3 scripts/emd_hunter.py --lane archetype --clickstream-top 10
 python3 scripts/emd_hunter.py --sites "eforms.com,template.net" --archetypes document
+python3 scripts/emd_hunter.py --owned-domain figiva.com --seeds "invoice template" --archetypes document
 python3 scripts/calibrate.py --csv actuals.csv
 ```
 
@@ -49,6 +50,15 @@ graduation: once month >= 4 AND clicks >= 5,000, latch to
 
 ramp  = 1-3 mo 5% | 4-6 mo 30% | 7-12 mo 75% | 13-36 mo 100%
 EV    = (1 - 0.65) × (gross_36m - opex) - setup
+
+owned hub (--owned-domain):
+  no domain cost, p_fail 0.35, CTR ×1.3
+  BUILD-OWNED when owned EV > EMD EV and >= --min-roi
+
+exit multiple: --exit-multiple N adds N × final-month revenue (clean monetization only)
+paid density: 3+ ads ×0.7 display | ×0.9 directory/comparison
+forum top-3: +5 weak score
+year in keyword: SKIP
 ```
 
 Google Ads volume is not demand. `square footage converter` shows 201,000 in Google Ads and **183** in DataForSEO's clickstream panel (2026-12-01); the 201k is a synonym bucket. The hunter therefore runs a clickstream finalist gate (~$0.09/keyword, top `--clickstream-top` with up to `--clickstream-checks` attempts) before Registrar and SERP spend. A candidate whose clickstream volume is below the floor is skipped with the Google Ads bucket recorded. `--no-clickstream` is for dry model runs only; no unchecked bucket can reach BUILD.
@@ -61,12 +71,15 @@ Availability comes from the Cloudflare Registrar **Check** endpoint (registrable
 
 `retail taxes calculator` is rejected as a synonym bucket when the core noun is missing from 2 of the top 3 titles. A phrase that appears in no top-10 title (`concrete figuring calculator`) keeps the topic but has its bucket volume discounted to 20%. Clustering is SERP-overlap (4+ shared top-10 publisher domains), and a cluster counts its volume once (bucket max), never the sum of Google's bucketed variants.
 
+Three archetype sweeps on 2026-12-01 found every available `.com` at scale already taken: 970 candidates -> 935 exact -> 10 clickstream-valid -> 0 available. The binding constraint is domain inventory, not scoring. `--owned-domain` compares the same page on an existing hub (no purchase, lower `p_fail`) and emits `BUILD-OWNED` when that wins.
+
 ## Gates
 
 - SKIP: unavailable, premium, unsupported, over budget, Wayback spam, synonym bucket, 8+ giants, EV ≤ 0, ROI < 1×
 - WATCH: no SERP evidence or weak score < 45
 - PROBE (`--probe`): gate-passing domain with negative modeled EV, bought only for calibration data
 - BUILD: registrable standard domain, no spam history, beatable SERP, positive EV
+- BUILD-OWNED: `--owned-domain` set and the owned-hub EV beats the EMD with no domain purchase
 
 ## Launch rules
 

@@ -98,6 +98,16 @@ graduation: once month >= 4 AND clicks >= 5,000, latch to
 ramp   = months 1-3 5% | 4-6 30% | 7-12 75% | 13-36 100%
 lag    = 0 by default; `--lag-months N` models a delayed launch
 EV     = (1 - 0.65) × (gross_36m - opex_36m) - setup_cost
+
+owned hub (--owned-domain):
+  no domain cost, p_fail 0.35, CTR ×1.3
+  BUILD-OWNED when owned EV > EMD EV and >= --min-roi
+
+exit    = --exit-multiple N adds N × final-month revenue (clean monetization only)
+
+paid    = 3+ top ads: ×0.7 display | ×0.9 directory/comparison (buyers are bidding)
+forum   = forum/UGC in top 3: +5 weak score
+year    = 2019-2035 in the keyword: SKIP (never bake a year into a domain)
 ```
 
 Clicks are used as a sessions proxy: a single-purpose tool page is usually one session per organic click.
@@ -139,7 +149,9 @@ KD is fetched for reference but **never decides anything**.
 
 ## Decision gates (fail closed)
 
-- `SKIP` — domain taken/unknown/premium/unsupported/over budget, Wayback spam hit, core noun missing from 2 of the top 3, 8+ giants, EV ≤ 0, or ROI < 1× (`--min-roi`).
+- `BUILD` — registrable standard domain, no spam history, beatable SERP, positive EV.
+- `BUILD-OWNED` — `--owned-domain` set: the EMD is taken, premium or negative, but the same page on the owned hub clears the ROI floor with no domain purchase. The SERP gates still apply.
+- `SKIP` — domain taken/unknown/premium/unsupported/over budget, Wayback spam hit, core noun missing from 2 of the top 3, 8+ giants, EV ≤ 0, ROI < 1× (`--min-roi`), or a year in the domain.
 - `WATCH` — positive EV but no SERP evidence or weak score < 45.
 - `PROBE` — only with `--probe`: passes domain/spam/synonym/giant/weak gates but EV < 0 or ROI < 1×. A deliberate $11 data-buying experiment; its value is measured CTR/RPM, not modeled profit.
 - `BUILD` — registrable standard domain, no spam history, core noun confirmed, fewer than 8 giants, weak score ≥ 45, EV > 0.
@@ -164,7 +176,11 @@ Cluster rule: two keywords sharing **4+ top-10 publisher domains** are one oppor
 14. **Machine-readable for AI search.** `WebApplication` JSON-LD (`applicationCategory: UtilitiesApplication`, `offers.price: "0"`) and a pre-calculated HTML reference table below the tool.
 15. **Protect CWV.** Vanilla JS for the tool, ad scripts deferred to idle/first interaction, every ad slot wrapped in a fixed `min-height` box. Adsterra layouts are a CLS risk.
 16. **Tag core-update runs.** `--tag "dec-2026-core"` and annotate GSC; do not mistake update churn for a broken rule. Prefer long, specific guide questions over dictionary definitions.
-17. **No fabricated precision.** EV is a range and a modeled number, not measured revenue. A single SERP snapshot moves the weak score ±10 and can add/remove an AI Overview; re-run before paying.
+17. **Owned hub first.** If an exact-match `.com` is taken (or premium) and the SERP is beatable, model the page on the owned hub with `--owned-domain`. No domain cost, lower failure rate and existing authority usually beat a fresh EMD. Three archetype sweeps found every available `.com` at scale already taken; the owned-hub comparison is the escape hatch.
+18. **Three revenue paths or no BUILD.** Each archetype carries a concrete path list (paid export + affiliate + email gate for documents; listings + leads + verified badge for directories). If only one path is plausible, the asset dies with one policy change.
+19. **No year in the domain.** `2026payrollcalculator.com` is dead in 2027. Keep the root evergreen; update the year in `<title>`, `H1` and JSON-LD every January.
+20. **Exit multiple only for clean monetization.** `--exit-multiple 30` is defensible for affiliate/SaaS/lead revenue; an Adsterra popunder site is nearly unsellable, so leave it at 0 for display.
+21. **No fabricated precision.** EV is a range and a modeled number, not measured revenue. A single SERP snapshot moves the weak score ±10 and can add/remove an AI Overview; re-run before paying.
 
 ## Calibration (60–90 days)
 
@@ -175,9 +191,18 @@ python3 scripts/calibrate.py --csv actuals.csv
 CSV columns: `domain,impressions,clicks,revenue_usd,months_since_launch,monetization`.
 Writes `~/.seo_fleet/emd_hunter/calibration.json` with measured `base_ctr`, `p_fail` (share of mature domains under 10 clicks/mo) and per-tier RPM. The hunter loads it automatically; CLI flags still win.
 
-## Roadmap (not built)
+## Roadmap (ordered by EV, not built)
 
-Aged-domain lane: scan registrar closeouts ($15–50) for Wayback-clean domains with 1+ year of age and a few natural referring domains, to skip the trust delay and the 4-month graduation floor. Build only after the first probe validates the pipeline.
+1. **Aged-domain lane.** Scan registrar closeouts ($15–50) for Wayback-clean domains with 1+ year of age and a few natural referring domains. This is the only way to skip the 4-month trust/graduation delay without buying a premium.
+2. **Trends velocity.** DataForSEO Trends API, `--min-growth 100`, so new regulations/formats are found before DR 80 publishers build pages.
+3. **Bing/DDG arbitrage.** Bing SERP weakness + desktop B2B intent, for revenue months before Google lifts an EMD out of the sandbox.
+4. **On-Page pre-launch audit.** One On-Page crawl for canonicals, duplicate titles, TTFB and accidental `noindex` before the first IndexNow ping.
+5. **GSC striking-distance + indexation kill switch.** Weekly positions #6–#15 with impressions -> H2/guide; indexed/submitted < 70% at week 6 -> prune, do not scale.
+6. **Affiliate link health.** Weekly outbound 200 check; a dead program landing page silently zeroes revenue.
+7. **Review-mined gaps.** G2/Capterra/Shopify 1–2 star complaints, then `keywords_for_site` on the incumbents those reviews name.
+8. **Expired-domain topical match.** Wayback history must match the new niche, not merely pass the casino-spam check.
+
+Deliberately not built: a 50-domain portfolio dashboard, automated registrations, and any model that treats Google Ads volume as demand. The clickstream gate and owned-hub comparison are the two decisions that matter.
 
 ## Tests
 

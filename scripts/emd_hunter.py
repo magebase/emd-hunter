@@ -335,6 +335,7 @@ RPM_TIERS = {"affiliate_b2b": 35.0, "adsterra": 3.0}
 # Adsterra prices by GEO/device/format, not page topic. Contextual Home & Garden
 # RPMs only exist after graduating to a premium network (Journey by Mediavine).
 GRADUATION_RPM = {"home_garden": 10.0, "general": 6.0}
+BUILD_DECISIONS = ("BUILD", "BUILD-OWNED", "PROBE")
 ARCHETYPE_MODIFIERS = {
     "document": {"template", "checklist", "tracker", "spreadsheet", "printable"},
     "directory": {"directory", "vendors", "contractors", "specialists"},
@@ -353,6 +354,13 @@ ARCHETYPE_REVENUE = {
     "lookup": {"rpc": 0.30, "cap": 0.0},        # 1.5% part affiliate x $20
 }
 ARCHETYPE_MIN_VOLUME = {"display": 300, "document": 500, "directory": 300, "comparison": 500, "lookup": 500}
+ARCHETYPE_PATHS = {
+    "display": "Adsterra display; premium network after 5k clicks; sponsor slot",
+    "document": "paid PDF export; affiliate software; email-gated spreadsheet",
+    "directory": "featured listings; pay-per-lead; verified provider badge",
+    "comparison": "recurring SaaS affiliate; lead-gen; sponsored ranking",
+    "lookup": "replacement-part affiliate; technician leads; paid API",
+}
 ARCHETYPE_MAX_WORDS = {"display": 3, "document": 4, "directory": 4, "comparison": 3, "lookup": 3}
 GRADUATION_SESSIONS = 5000
 GRADUATION_MIN_MONTH = 4
@@ -478,12 +486,13 @@ def ctr_for(
     tld: str,
     scale: float = 1.0,
     unit_converter: bool = False,
+    paid_penalty: float = PAID_HEAVY_FACTOR,
 ) -> float:
     penalty = 1.0
     if aio:
         penalty *= AIO_CTR_FACTOR
     if paid_count >= 3:
-        penalty *= PAID_HEAVY_FACTOR
+        penalty *= paid_penalty
     if answer_box:
         penalty *= ANSWER_BOX_FACTOR
     if unit_converter:
@@ -578,6 +587,8 @@ def evaluate(
     graduation_min_month: int = GRADUATION_MIN_MONTH,
     revenue_per_click: float = 0.0,
     monthly_cap: float = 0.0,
+    paid_penalty: float = PAID_HEAVY_FACTOR,
+    exit_multiple: float = 0.0,
 ) -> dict[str, Any]:
     tier = tier or monetization_for(cpc, keyword)
     rpm = rpm_tiers.get(tier, 0.0) * rpm_scale
@@ -590,6 +601,7 @@ def evaluate(
         tld=tld,
         scale=ctr_scale,
         unit_converter=unit_converter,
+        paid_penalty=paid_penalty,
     )
     rows = project_months(
         volume=volume,
@@ -608,7 +620,8 @@ def evaluate(
     graduated_month = next((int(row["month"]) for row in rows if row["rpm_usd"] > rpm), None)
     gross = sum(row["revenue_usd"] for row in rows)
     opex = sum(row["opex_usd"] for row in rows)
-    ev = (1.0 - p_fail) * (gross - opex) - setup_cost_usd
+    exit_value = rows[-1]["revenue_usd"] * exit_multiple if exit_multiple else 0.0
+    ev = (1.0 - p_fail) * (gross - opex + exit_value) - setup_cost_usd
     breakeven = next((int(row["month"]) for row in rows if row["cumulative_net_usd"] >= 0), None)
     first_month_revenue = volume * ctr * (revenue_per_click or rpm / 1000.0)
     if monthly_cap:
@@ -621,6 +634,7 @@ def evaluate(
         "monthly_clicks": round(volume * ctr, 1),
         "monthly_revenue_usd": round(first_month_revenue, 2),
         "gross_36m_usd": round(gross, 2),
+        "exit_value_usd": round(exit_value, 2),
         "ev_usd": round(ev, 2),
         "roi_multiple": round(ev / setup_cost_usd, 2) if setup_cost_usd > 0 else 0.0,
         "breakeven_month": breakeven,
@@ -644,6 +658,8 @@ def archetype_for(keyword: str) -> str:
 
 def qualifies(keyword: str, *, volume: float, cpc: float, min_volume: float, min_cpc: float) -> tuple[bool, str]:
     words = keyword.split()
+    if any(re.fullmatch(r"(?:19|20)\d{2}", word) for word in words):
+        return False, "year in domain"
     archetype = archetype_for(keyword)
     if not 2 <= len(words) <= ARCHETYPE_MAX_WORDS[archetype]:
         return False, "not 2-3 words"
@@ -990,6 +1006,7 @@ def analyze_serp(items: list[dict[str, Any]], keyword: str) -> dict[str, Any]:
         "phrase_exact": phrase_exact,
         **title_signals(titles),
         "forum_count": sum(1 for domain in domains if any(forum in domain for forum in FORUM_DOMAINS)),
+        "forum_top3": any(any(forum in domain for forum in FORUM_DOMAINS) for domain in domains[:3]),
         "aio": any(str(item.get("type")) == "ai_overview" for item in items),
         "answer_box": any(str(item.get("type")) == "answer_box" for item in items),
         "unit_converter": any(
@@ -1035,6 +1052,7 @@ def weak_serp_score(analysis: dict[str, Any], authority: dict[str, dict[str, flo
         50.0 * (beatable_count / organic)
         + 20.0 * (1.0 - analysis["title_match_rate"])
         + 10.0 * (1.0 if analysis["forum_count"] else 0.0)
+        + 5.0 * (1.0 if analysis.get("forum_top3") else 0.0)
         + 10.0 * (0.0 if analysis["aio"] else 1.0)
         + 10.0 * (0.0 if analysis["answer_box"] else 1.0)
         - 10.0 * (1.0 if analysis.get("unit_converter") else 0.0)
@@ -1152,6 +1170,7 @@ class Candidate:
     item_types: dict[str, int] = field(default_factory=dict)
     paid_count: int = 0
     forum_count: int = 0
+    forum_top3: bool = False
     core_present: bool = True
     stale_count: int = 0
     bloated_count: int = 0
@@ -1178,6 +1197,15 @@ class Candidate:
     ev_high_usd: float = 0.0
     roi_multiple: float = 0.0
     ev_per_build_hour: float = 0.0
+    owned_ev_usd: float = 0.0
+    owned_ev_low_usd: float = 0.0
+    owned_ev_high_usd: float = 0.0
+    owned_roi_multiple: float = 0.0
+    owned_monthly_clicks: float = 0.0
+    owned_projection: list[dict[str, float]] = field(default_factory=list)
+    owned_monthly_revenue_usd: float = 0.0
+    owned_breakeven_month: int | None = None
+    revenue_paths: str = ""
     breakeven_month: int | None = None
     projection: list[dict[str, float]] = field(default_factory=list)
     seasonality_ratio: float = 1.0
@@ -1233,11 +1261,32 @@ def score_candidate(
         graduation_min_month=args.graduation_month,
         revenue_per_click=revenue_per_click,
         monthly_cap=monthly_cap,
+        paid_penalty=0.9 if candidate.archetype in ("directory", "comparison") else PAID_HEAVY_FACTOR,
+        exit_multiple=args.exit_multiple,
     )
     base = evaluate(**common)
     low = evaluate(**common, ctr_scale=0.6, rpm_scale=0.6)
     high = evaluate(**common, ctr_scale=1.3, rpm_scale=1.4)
+    if args.owned_domain:
+        owned_common = dict(common)
+        owned_common.update(
+            domain_annual_usd=0.0,
+            setup_cost_usd=args.build_hours * args.hourly_rate,
+            p_fail=args.owned_p_fail,
+        )
+        owned = evaluate(**owned_common, ctr_scale=args.owned_ctr_mult)
+        owned_low = evaluate(**owned_common, ctr_scale=args.owned_ctr_mult * 0.6, rpm_scale=0.6)
+        owned_high = evaluate(**owned_common, ctr_scale=args.owned_ctr_mult * 1.3, rpm_scale=1.4)
+        candidate.owned_ev_usd = owned["ev_usd"]
+        candidate.owned_ev_low_usd = owned_low["ev_usd"]
+        candidate.owned_ev_high_usd = owned_high["ev_usd"]
+        candidate.owned_roi_multiple = owned["roi_multiple"]
+        candidate.owned_projection = owned["projection"]
+        candidate.owned_monthly_clicks = owned["monthly_clicks"]
+        candidate.owned_monthly_revenue_usd = owned["monthly_revenue_usd"]
+        candidate.owned_breakeven_month = owned["breakeven_month"]
     candidate.monetization = candidate.archetype if revenue_per_click else base["monetization"]
+    candidate.revenue_paths = ARCHETYPE_PATHS[candidate.archetype]
     candidate.graduation_rpm = graduation_rpm
     candidate.graduated_month = base["graduated_month"]
     candidate.rpm_usd = base["rpm_usd"]
@@ -1285,6 +1334,22 @@ def score_candidate(
             candidate.reason = f"ROI {candidate.roi_multiple:.1f}x < {args.min_roi:.1f}x floor"
     else:
         candidate.decision, candidate.reason = "BUILD", "beatable SERP, positive risk-adjusted EV"
+    if (
+        args.owned_domain
+        and candidate.serp_evidence
+        and not candidate.wayback_spam
+        and not candidate.synonym_bucket
+        and candidate.giant_count < 8
+        and candidate.weak_score >= args.min_weak_score
+        and candidate.owned_ev_usd > 0
+        and candidate.owned_roi_multiple >= args.min_roi
+        and candidate.owned_ev_usd > candidate.ev_usd
+    ):
+        candidate.decision = "BUILD-OWNED"
+        candidate.reason = (
+            f"owned hub {args.owned_domain}: EV ${candidate.owned_ev_usd:.0f} "
+            f"vs EMD ${candidate.ev_usd:.0f}"
+        )
     if not candidate.phrase_exact and candidate.decision in ("BUILD", "WATCH", "PROBE"):
         candidate.reason += " (phrase not in any top-10 title: volume x0.2)"
     return candidate
@@ -1495,6 +1560,7 @@ def attach_serp(client: DataForSEOClient, candidates: list[Candidate], args: arg
         candidate.item_types = dict(analysis["item_types"])
         candidate.paid_count = analysis["paid_count"]
         candidate.forum_count = analysis["forum_count"]
+        candidate.forum_top3 = bool(analysis.get("forum_top3"))
         candidate.core_present = bool(analysis["core_present"])
         candidate.synonym_bucket = not analysis["core_present"]
         candidate.phrase_exact = bool(analysis["phrase_exact"])
@@ -1609,7 +1675,7 @@ def print_plan(seeds: list[str], args: argparse.Namespace) -> None:
 def print_table(candidates: list[Candidate], top: int) -> None:
     header = (
         f"{'#':>2} {'keyword':<26} {'domain':<26} {'vol':>7} {'cpc':>6} {'tier':<15} "
-        f"{'weak':>4} {'gi':>2} {'be':>2} {'ind':>3} {'EV$':>7} {'ROI':>5} {'BE':>3} {'dec':<6}"
+        f"{'weak':>4} {'gi':>2} {'be':>2} {'ind':>3} {'EV$':>7} {'own$':>7} {'ROI':>5} {'BE':>3} {'dec':<11}"
     )
     print(header)
     print("-" * len(header))
@@ -1619,22 +1685,33 @@ def print_table(candidates: list[Candidate], top: int) -> None:
             f"{index:>2} {candidate.keyword[:26]:<26} {candidate.domain[:26]:<26} {candidate.volume:>7.0f} "
             f"{candidate.cpc:>6.2f} {candidate.monetization:<15} {candidate.weak_score:>4.0f} "
             f"{candidate.giant_count:>2} {candidate.beatable_count:>2} {candidate.indie_count:>3} "
-            f"{candidate.ev_usd:>7.0f} "
-            f"{candidate.roi_multiple:>5.1f} {breakeven:>3} {candidate.decision:<6}"
+            f"{candidate.ev_usd:>7.0f} {candidate.owned_ev_usd:>7.0f} "
+            f"{candidate.roi_multiple:>5.1f} {breakeven:>3} {candidate.decision:<11}"
         )
 
 
 def print_projection(candidate: Candidate, args: argparse.Namespace) -> None:
+    owned = candidate.decision == "BUILD-OWNED"
+    projection = candidate.owned_projection if owned else candidate.projection
     result = {
-        "projection": candidate.projection,
-        "monthly_clicks": candidate.monthly_clicks,
-        "monthly_revenue_usd": candidate.monthly_revenue_usd,
-        "breakeven_month": candidate.breakeven_month,
+        "projection": projection,
+        "monthly_clicks": projection[-1]["clicks"] if projection else 0.0,
+        "monthly_revenue_usd": projection[-1]["revenue_usd"] if projection else 0.0,
+        "breakeven_month": candidate.owned_breakeven_month if owned else candidate.breakeven_month,
     }
     print(
-        f"\nProjection: {candidate.keyword} -> {candidate.domain} [{candidate.monetization}] "
-        f"(EV ${candidate.ev_low_usd:.0f} / ${candidate.ev_usd:.0f} / ${candidate.ev_high_usd:.0f})"
+        f"\nProjection: {candidate.keyword} -> "
+        f"{args.owned_domain if owned else candidate.domain} [{candidate.monetization}] "
+        f"(EV ${candidate.owned_ev_low_usd if owned else candidate.ev_low_usd:.0f} / "
+        f"${candidate.owned_ev_usd if owned else candidate.ev_usd:.0f} / "
+        f"${candidate.owned_ev_high_usd if owned else candidate.ev_high_usd:.0f})"
     )
+    if candidate.decision == "BUILD-OWNED":
+        print(
+            f"Owned hub: {args.owned_domain} EV ${candidate.owned_ev_usd:.0f} "
+            f"({candidate.owned_roi_multiple:.1f}x, no domain purchase)"
+        )
+    print(f"Revenue paths: {candidate.revenue_paths}")
     print(f"{'month':>5} {'clicks':>8} {'rev$':>9} {'net$':>9} {'cum$':>10}")
     marks = {1, 4, 7, 13, 24, 36, args.horizon}
     for row in result["projection"]:
@@ -1688,6 +1765,8 @@ def write_outputs(
                         "domain": candidate.domain,
                         "domain_status": candidate.domain_status,
                         "domain_reason": candidate.domain_reason,
+                        "owned_ev_usd": candidate.owned_ev_usd,
+                        "revenue_paths": candidate.revenue_paths,
                     }
                     for candidate in (finalists or [])
                 ],
@@ -1717,6 +1796,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--min-cpc", type=float, default=0.2)
     parser.add_argument("--tlds", default=".com,.org,.io")
     parser.add_argument("--max-price", type=float, default=15.0)
+    parser.add_argument("--owned-domain", default="", help="compare against an existing owned hub")
+    parser.add_argument("--owned-p-fail", type=float, default=0.35)
+    parser.add_argument("--owned-ctr-mult", type=float, default=1.3)
+    parser.add_argument("--exit-multiple", type=float, default=0.0, help="resale multiple of final monthly revenue")
     parser.add_argument("--max-domains", type=int, default=25)
     parser.add_argument("--max-serp", type=int, default=10)
     parser.add_argument("--serp-mode", choices=("live", "queue", "off"), default="live")
@@ -1821,8 +1904,16 @@ def main(argv: list[str] | None = None) -> int:
         candidate.domain_renewal_usd = found["renewal"]
         candidate.price_source = found["price_source"]
         candidate.premium = found["premium"]
-    candidates = [candidate for candidate in candidates[: args.max_domains] if candidate.domain_status == "available"]
-    print(f"Registrar: {len(candidates)} available under ${args.max_price:.0f}", flush=True)
+    pool = candidates[: args.max_domains]
+    available = [candidate for candidate in pool if candidate.domain_status == "available"]
+    # An owned hub does not need the EMD, so keep taken/premium rows for the
+    # owned-vs-EMD comparison instead of dropping them at the registrar gate.
+    candidates = pool if args.owned_domain else available
+    print(
+        f"Registrar: {len(available)} available under ${args.max_price:.0f}"
+        + (f"; {len(candidates)} scored for owned hub" if args.owned_domain else ""),
+        flush=True,
+    )
     if not candidates:
         print("Registrar outcomes for the finalists:", flush=True)
         for candidate, found in zip(wanted, offers, strict=True):
@@ -1878,7 +1969,7 @@ def main(argv: list[str] | None = None) -> int:
     skips = [candidate for candidate in candidates if candidate.decision == "SKIP" and candidate.reason][:5]
     for candidate in skips:
         print(f"  SKIP {candidate.keyword}: {candidate.reason}")
-    buildable = [candidate for candidate in candidates if candidate.decision in ("BUILD", "PROBE")]
+    buildable = [candidate for candidate in candidates if candidate.decision in BUILD_DECISIONS]
     if buildable:
         print_projection(buildable[0], args)
         print("\nDistribution: " + " | ".join(DISTRIBUTION_PLAYBOOK))

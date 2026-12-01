@@ -835,3 +835,74 @@ def test_hyphenated_core_noun_matches_unhyphenated_title():
         "ds-11 form",
     )
     assert analysis["core_present"] is True
+
+
+def test_year_in_domain_is_rejected():
+    ok, reason = qualifies("2026 payroll calculator", volume=5_000, cpc=1.0, min_volume=300, min_cpc=0.2)
+    assert not ok
+    assert reason == "year in domain"
+
+
+def test_buyer_intent_lanes_get_a_softer_paid_density_penalty():
+    display = ctr_for(base_ctr=0.06, aio=False, paid_count=3, answer_box=False, tld=".com", paid_penalty=0.7)
+    directory = ctr_for(base_ctr=0.06, aio=False, paid_count=3, answer_box=False, tld=".com", paid_penalty=0.9)
+    assert directory > display
+
+
+def test_forum_in_top3_is_flagged():
+    analysis = analyze_serp(
+        [
+            {
+                "type": "organic",
+                "title": "Invoice help",
+                "url": "https://reddit.com/r/smallbusiness/x",
+                "domain": "reddit.com",
+            },
+            {"type": "organic", "title": "Invoice template", "url": "https://example.com/a", "domain": "example.com"},
+        ],
+        "invoice template",
+    )
+    assert analysis["forum_top3"] is True
+
+
+def test_exit_multiple_adds_terminal_value():
+    common = dict(
+        volume=20_000,
+        cpc=1.0,
+        aio=False,
+        paid_count=0,
+        answer_box=False,
+        tld=".com",
+        domain_annual_usd=11.0,
+        setup_cost_usd=371.0,
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+        keyword="invoice template",
+        tier="document",
+        revenue_per_click=0.09,
+    )
+    without = evaluate(**common)
+    with_exit = evaluate(**common, exit_multiple=30)
+    assert with_exit["ev_usd"] > without["ev_usd"]
+    assert with_exit["exit_value_usd"] == pytest.approx(without["projection"][-1]["revenue_usd"] * 30)
+
+
+def test_owned_hub_flips_a_taken_emd_to_build_owned():
+    candidate = make_candidate(
+        keyword="invoice template", volume=20_000, cpc=1.0, domain="invoicetemplate.com", domain_status="taken"
+    )
+    candidate.weak_score = 70
+    candidate.giant_count = 2
+    candidate.synonym_bucket = False
+    candidate.wayback_spam = []
+    candidate.phrase_exact = True
+    args = parse_args(["--owned-domain", "figiva.com", "--build-hours", "8"])
+    scored = hunter.score_candidate(candidate, args, base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
+    assert scored.decision == "BUILD-OWNED"
+    assert scored.owned_ev_usd > scored.ev_usd
+    assert scored.revenue_paths.startswith("paid PDF export")
+
+
+def test_build_owned_is_a_build_decision():
+    assert "BUILD-OWNED" in hunter.BUILD_DECISIONS
