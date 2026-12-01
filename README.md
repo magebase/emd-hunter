@@ -18,6 +18,7 @@ python3 scripts/emd_hunter.py --probe
 python3 scripts/emd_hunter.py --lane b2b --probe
 python3 scripts/emd_hunter.py --lane archetype --clickstream-top 10
 python3 scripts/emd_hunter.py --sites "eforms.com,template.net" --archetypes document
+python3 scripts/emd_hunter.py --pmd-suffixes kit,hub,hq,desk,pro,base
 python3 scripts/emd_hunter.py --owned-domain figiva.com --seeds "invoice template" --archetypes document
 python3 scripts/calibrate.py --csv actuals.csv
 ```

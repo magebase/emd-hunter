@@ -1000,3 +1000,32 @@ def test_overlong_slug_is_skipped_before_ev():
     scored = hunter.score_candidate(candidate, args, base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
     assert scored.decision == "SKIP"
     assert "truncated on mobile" in scored.reason
+
+
+def test_pmd_generation_skips_available_exact_and_caps_output():
+    available = make_candidate(keyword="invoice template", domain_status="available")
+    taken = make_candidate(keyword="invoice template", domain_status="taken")
+    pmds = hunter.generate_pmds([available, taken], ["kit", "hub"], limit=10)
+    assert len(pmds) == 2
+    assert {pmd.slug for pmd in pmds} == {"ibancheckerkit", "ibancheckerhub"}
+    assert all(pmd.domain_kind == "pmd" for pmd in pmds)
+
+
+def test_dedupe_prefers_exact_then_shorter_pmd():
+    exact = make_candidate(domain_kind="exact", slug="invoicetemplate")
+    pmd = make_candidate(domain_kind="pmd", slug="invoicetemplatekit")
+    assert hunter.dedupe_by_keyword([pmd, exact]) == [exact]
+    shorter = make_candidate(domain_kind="pmd", slug="invoicehq")
+    longer = make_candidate(domain_kind="pmd", slug="invoicetemplatehq")
+    assert hunter.dedupe_by_keyword([longer, shorter]) == [shorter]
+
+
+def test_pmd_ctr_penalty_lowers_ev():
+    exact = make_candidate(keyword="invoice template", volume=20_000, cpc=1.0)
+    pmd = make_candidate(keyword="invoice template", volume=20_000, cpc=1.0)
+    pmd.domain_kind = "pmd"
+    pmd.ctr_penalty = 0.9
+    args = parse_args([])
+    exact_scored = hunter.score_candidate(exact, args, base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
+    pmd_scored = hunter.score_candidate(pmd, args, base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
+    assert pmd_scored.ev_usd < exact_scored.ev_usd

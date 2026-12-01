@@ -856,6 +856,53 @@ def cloudflare_domain_check(domains: list[str], *, transport: CloudflareTranspor
     return CloudflareCheck(rows=rows, ok=True)
 
 
+def generate_pmds(
+    candidates: list[Candidate], suffixes: list[str], *, ctr_penalty: float = 0.9, limit: int = 20
+) -> list[Candidate]:
+    """Partial-match domains for keywords whose exact .com is taken.
+
+    A 10k-50k keyword is not dead because the exact name was parked in 2012;
+    ``keywordkit.com`` / ``keywordhq.com`` can still own the intent. PMDs take a
+    CTR haircut (default 10%) and the same 24-char cap.
+    """
+    generated: list[Candidate] = []
+    for candidate in candidates:
+        if candidate.domain_status == "available":
+            continue
+        for suffix in suffixes:
+            slug = f"{candidate.slug}{suffix}"
+            generated.append(
+                Candidate(
+                    keyword=candidate.keyword,
+                    volume=candidate.volume,
+                    cpc=candidate.cpc,
+                    slug=slug,
+                    monthly_searches=list(candidate.monthly_searches),
+                    domain_kind="pmd",
+                    ctr_penalty=ctr_penalty,
+                )
+            )
+    generated.sort(key=lambda item: item.volume * max(item.cpc, 0.3), reverse=True)
+    return generated[:limit]
+
+
+def dedupe_by_keyword(candidates: list[Candidate]) -> list[Candidate]:
+    """One domain per keyword; exact match beats a PMD, shorter PMD beats longer."""
+    best: dict[str, Candidate] = {}
+    for candidate in candidates:
+        current = best.get(candidate.keyword)
+        if current is None:
+            best[candidate.keyword] = candidate
+            continue
+        current_exact = current.domain_kind != "pmd"
+        candidate_exact = candidate.domain_kind != "pmd"
+        if (candidate_exact and not current_exact) or (
+            candidate_exact == current_exact and len(candidate.slug) < len(current.slug)
+        ):
+            best[candidate.keyword] = candidate
+    return list(best.values())
+
+
 def find_domain(
     slug: str,
     tlds: list[str],
@@ -1193,6 +1240,8 @@ class Candidate:
     tld: str = ""
     domain_status: str = "unchecked"
     domain_reason: str = ""
+    domain_kind: str = "exact"
+    ctr_penalty: float = 1.0
     google_volume: float = 0.0
     volume_source: str = ""
     domain_price_usd: float = 0.0
@@ -1299,7 +1348,7 @@ def score_candidate(
         tld=candidate.tld,
         domain_annual_usd=candidate.domain_renewal_usd or candidate.domain_price_usd,
         setup_cost_usd=setup_cost,
-        base_ctr=base_ctr,
+        base_ctr=base_ctr * candidate.ctr_penalty,
         p_fail=p_fail,
         rpm_tiers=rpm_tiers,
         horizon=args.horizon,
@@ -1897,6 +1946,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--tlds", default=".com,.org,.io")
     parser.add_argument("--max-price", type=float, default=15.0)
     parser.add_argument("--max-domain-length", type=int, default=24, help="slug chars before the TLD")
+    parser.add_argument("--pmd-suffixes", default="kit,hub,hq,desk,pro,base")
+    parser.add_argument("--no-pmd", dest="pmd_suffixes", action="store_const", const="")
+    parser.add_argument("--pmd-top", type=int, default=20)
+    parser.add_argument("--pmd-ctr-penalty", type=float, default=0.9)
     parser.add_argument("--owned-domain", default="", help="compare against an existing owned hub")
     parser.add_argument("--owned-p-fail", type=float, default=0.35)
     parser.add_argument("--owned-ctr-mult", type=float, default=1.3)
@@ -2020,8 +2073,42 @@ def main(argv: list[str] | None = None) -> int:
         candidate.domain_renewal_usd = found["renewal"]
         candidate.price_source = found["price_source"]
         candidate.premium = found["premium"]
+    if args.pmd_suffixes and not args.owned_domain:
+        suffixes = [suffix.strip() for suffix in args.pmd_suffixes.split(",") if suffix.strip()]
+        pmd_pool = generate_pmds(
+            check_pool,
+            suffixes,
+            ctr_penalty=args.pmd_ctr_penalty,
+            limit=max(1, args.pmd_top) * max(1, len(suffixes)),
+        )
+        if pmd_pool:
+            pmd_names = [f"{candidate.slug}{tld}" for candidate in pmd_pool for tld in tld_list]
+            free = set(prefilter_unregistered(pmd_names))
+            pmd_pool = [
+                candidate
+                for candidate in pmd_pool
+                if any(f"{candidate.slug}{tld}" in free for tld in tld_list)
+            ]
+        if pmd_pool:
+            pmd_offers = assign_domains(pmd_pool, tld_list, max_price=args.max_price)
+            for candidate, found in zip(pmd_pool, pmd_offers, strict=True):
+                candidate.domain = found["domain"]
+                candidate.domain_status = found["status"]
+                candidate.domain_reason = found["reason"]
+                candidate.tld = found["tld"]
+                candidate.domain_price_usd = found["price"]
+                candidate.domain_renewal_usd = found["renewal"]
+                candidate.price_source = found["price_source"]
+                candidate.premium = found["premium"]
+            check_pool.extend(pmd_pool)
+            print(
+                f"PMD: {len(pmd_pool)} names checked, "
+                f"{sum(1 for candidate in pmd_pool if candidate.domain_status == 'available')} available",
+                flush=True,
+            )
     registrar_pool = check_pool
     available = [candidate for candidate in registrar_pool if candidate.domain_status == "available"]
+    available = dedupe_by_keyword(available)
     # An owned hub does not need the EMD, so keep taken/premium rows for the
     # owned-vs-EMD comparison instead of dropping them at the registrar gate.
     candidates = registrar_pool if args.owned_domain else available

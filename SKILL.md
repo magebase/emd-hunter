@@ -47,6 +47,7 @@ python3 scripts/emd_hunter.py --lane b2b --probe        # buyer-intent seeds, $3
 python3 scripts/emd_hunter.py --lane archetype --clickstream-top 10   # templates, directories, comparisons
 python3 scripts/emd_hunter.py --sites "eforms.com,template.net" --archetypes document   # real operator queries
 python3 scripts/emd_hunter.py --serp-samples 3 --debug-serp   # audit snapshot variance before buying
+python3 scripts/emd_hunter.py --pmd-suffixes kit,hub,hq,desk,pro,base --pmd-top 20   # partial-match domains
 python3 scripts/emd_hunter.py --seeds "roof pitch calculator" --max-serp 5
 ```
 
@@ -71,6 +72,7 @@ Output: `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}`. The JSON carr
 | 4 | Same-bucket dedupe (close variants) | free | one row per bucket |
 | 5 | **DNS NS prefilter** for up to `--max-check` names (default 80) | free | registered names dropped before RDAP/clickstream |
 | 6 | Cloudflare Registrar check (batch) | free | registrable, standard tier, ≤ `--max-price` |
+| 6b | **PMD generation** for taken exact names (`--pmd-suffixes kit,hub,hq,desk,pro,base`) | free DNS + Registrar | 10% CTR haircut; 24-char cap; exact beats shorter PMD |
 | 7 | **Clickstream finalist check on available names only** (top `--clickstream-top`) | ~$0.09 each | real demand; bucket mismatch = SKIP |
 | 8 | SERP top-10 for available only, 3 live samples (advanced) | $0.002 each | worst snapshot scored; unstable = WATCH |
 | 9 | Authority: 3 bulk Backlinks calls for every organic root domain | ~$0.07 | 8+ giants = SKIP |
@@ -116,6 +118,8 @@ length  = slug > 24 chars: SKIP (truncated on mobile)
 SERP    = 3 live samples (--serp-samples); the WORST is scored
 top3    = 2+ giants in positions 1-3: weak x0.7
 unstable= weak range >= 20 or giant range >= 3 across samples: WATCH, re-run
+PMD     = keyword + suffix (kit/hub/hq/desk/pro/base) when the exact .com is taken
+          CTR x0.9; one domain per keyword, exact beats shorter PMD
 ```
 
 Clicks are used as a sessions proxy: a single-purpose tool page is usually one session per organic click.
@@ -185,10 +189,11 @@ Cluster rule: two keywords sharing **4+ top-10 publisher domains** are one oppor
 15. **Protect CWV.** Vanilla JS for the tool, ad scripts deferred to idle/first interaction, every ad slot wrapped in a fixed `min-height` box. Adsterra layouts are a CLS risk.
 16. **Tag core-update runs.** `--tag "dec-2026-core"` and annotate GSC; do not mistake update churn for a broken rule. Prefer long, specific guide questions over dictionary definitions.
 17. **Owned hub first.** If an exact-match `.com` is taken (or premium) and the SERP is beatable, model the page on the owned hub with `--owned-domain`. No domain cost, lower failure rate and existing authority usually beat a fresh EMD. Three archetype sweeps found every available `.com` at scale already taken; the owned-hub comparison is the escape hatch.
-18. **Three revenue paths or no BUILD.** Each archetype carries a concrete path list (paid export + affiliate + email gate for documents; listings + leads + verified badge for directories). If only one path is plausible, the asset dies with one policy change.
-19. **No year in the domain.** `2026payrollcalculator.com` is dead in 2027. Keep the root evergreen; update the year in `<title>`, `H1` and JSON-LD every January.
-20. **Exit multiple only for clean monetization.** `--exit-multiple 30` is defensible for affiliate/SaaS/lead revenue; an Adsterra popunder site is nearly unsellable, so leave it at 0 for display.
-21. **No fabricated precision.** EV is a range and a modeled number, not measured revenue. A single SERP snapshot moves the weak score ±10 and can add/remove an AI Overview; re-run before paying.
+18. **PMDs do not fix a SaaS wall.** A shorter `atsresumehq.com` is still competing with Jobscan, Enhancv and Resume.io; PMDs only solve inventory, not demand capture. Run the three-sample SERP first.
+19. **Three revenue paths or no BUILD.** Each archetype carries a concrete path list (paid export + affiliate + email gate for documents; listings + leads + verified badge for directories). If only one path is plausible, the asset dies with one policy change.
+20. **No year in the domain.** `2026payrollcalculator.com` is dead in 2027. Keep the root evergreen; update the year in `<title>`, `H1` and JSON-LD every January.
+21. **Exit multiple only for clean monetization.** `--exit-multiple 30` is defensible for affiliate/SaaS/lead revenue; an Adsterra popunder site is nearly unsellable, so leave it at 0 for display.
+22. **No fabricated precision.** EV is a range and a modeled number, not measured revenue. A single SERP snapshot moves the weak score ±10 and can add/remove an AI Overview; re-run before paying.
 
 ## Calibration (60–90 days)
 
