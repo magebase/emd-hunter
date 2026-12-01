@@ -85,6 +85,24 @@ DEFAULT_SEEDS = [
     "co2 calculator",
 ]
 
+B2B_SEEDS = [
+    "contractor payroll calculator",
+    "agency rate calculator",
+    "ecommerce profit calculator",
+    "saas pricing calculator",
+    "freight class calculator",
+    "payroll cost calculator",
+    "warehouse space calculator",
+    "invoice factoring calculator",
+    "merchant fee calculator",
+    "logistics cost calculator",
+    "store profit calculator",
+    "wholesale margin calculator",
+    "hire cost calculator",
+    "profit margin calculator",
+    "roi calculator",
+]
+
 UTILITY_MODIFIERS = (
     "calculator",
     "converter",
@@ -291,7 +309,12 @@ DISTRIBUTION_PLAYBOOK = (
     "editorial layer (formula, worked examples, 5-10 guides) for ranking, not ad review",
 )
 
-RPM_TIERS = {"affiliate_b2b": 35.0, "adsterra_home_garden": 5.0, "adsterra_generic": 2.5}
+RPM_TIERS = {"affiliate_b2b": 35.0, "adsterra": 3.0}
+# Adsterra prices by GEO/device/format, not page topic. Contextual Home & Garden
+# RPMs only exist after graduating to a premium network (Journey by Mediavine).
+GRADUATION_RPM = {"home_garden": 10.0, "general": 6.0}
+GRADUATION_SESSIONS = 5000
+GRADUATION_MIN_MONTH = 4
 HOME_GARDEN_TOKENS = frozenset(
     {
         "floor",
@@ -344,6 +367,14 @@ BUYER_INTENT_TOKENS = frozenset(
         "hire",
         "roi",
         "profit",
+        "ecommerce",
+        "merchant",
+        "seller",
+        "freight",
+        "logistics",
+        "warehouse",
+        "b2b",
+        "store",
     }
 )
 GIANT_DR = 60.0  # DR >= 60 counts as a giant
@@ -382,14 +413,19 @@ def cluster_key(keyword: str) -> str:
     return " ".join(sorted(tokens))
 
 
+def vertical_for(keyword: str) -> str:
+    words = set(keyword.split())
+    if "square footage" in keyword or words & HOME_GARDEN_TOKENS:
+        return "home_garden"
+    return "general"
+
+
 def monetization_for(cpc: float, keyword: str = "") -> str:
     """Adsterra only. High CPC is not buyer intent: employees checking paychecks do not buy SaaS."""
     words = set(keyword.split())
     if cpc >= 8.0 and words & BUYER_INTENT_TOKENS:
         return "affiliate_b2b"
-    if "square footage" in keyword or words & HOME_GARDEN_TOKENS:
-        return "adsterra_home_garden"
-    return "adsterra_generic"
+    return "adsterra"
 
 
 def ctr_for(
@@ -432,20 +468,34 @@ def project_months(
     domain_annual_usd: float,
     setup_cost_usd: float,
     lag_months: int = 0,
+    graduation_rpm: float = 0.0,
+    graduation_sessions: int = GRADUATION_SESSIONS,
+    graduation_min_month: int = GRADUATION_MIN_MONTH,
 ) -> list[dict[str, float]]:
-    monthly_revenue = volume * ctr * rpm / 1000.0
     opex = domain_annual_usd / 12.0
     cumulative = -setup_cost_usd
+    graduated = False
     rows: list[dict[str, float]] = []
     for month in range(1, horizon + 1):
         active_month = month - lag_months
-        revenue = monthly_revenue * ramp_fraction(active_month) if active_month > 0 else 0.0
+        share = ramp_fraction(active_month) if active_month > 0 else 0.0
+        clicks = volume * ctr * share
+        if (
+            graduation_rpm
+            and not graduated
+            and month >= graduation_min_month
+            and clicks >= graduation_sessions
+        ):
+            graduated = True
+        month_rpm = graduation_rpm if graduated else rpm
+        revenue = clicks * month_rpm / 1000.0
         net = revenue - opex
         cumulative += net
         rows.append(
             {
                 "month": float(month),
-                "clicks": round(volume * ctr * (ramp_fraction(active_month) if active_month > 0 else 0.0), 1),
+                "clicks": round(clicks, 1),
+                "rpm_usd": round(month_rpm, 2),
                 "revenue_usd": round(revenue, 2),
                 "opex_usd": round(opex, 2),
                 "net_usd": round(net, 2),
@@ -475,6 +525,9 @@ def evaluate(
     tier: str | None = None,
     lag_months: int = 0,
     unit_converter: bool = False,
+    graduation_rpm: float = 0.0,
+    graduation_sessions: int = GRADUATION_SESSIONS,
+    graduation_min_month: int = GRADUATION_MIN_MONTH,
 ) -> dict[str, Any]:
     tier = tier or monetization_for(cpc, keyword)
     rpm = rpm_tiers[tier] * rpm_scale
@@ -495,7 +548,11 @@ def evaluate(
         domain_annual_usd=domain_annual_usd,
         setup_cost_usd=setup_cost_usd,
         lag_months=lag_months,
+        graduation_rpm=graduation_rpm * rpm_scale,
+        graduation_sessions=graduation_sessions,
+        graduation_min_month=graduation_min_month,
     )
+    graduated_month = next((int(row["month"]) for row in rows if row["rpm_usd"] > rpm), None)
     gross = sum(row["revenue_usd"] for row in rows)
     opex = sum(row["opex_usd"] for row in rows)
     ev = (1.0 - p_fail) * (gross - opex) - setup_cost_usd
@@ -510,6 +567,7 @@ def evaluate(
         "ev_usd": round(ev, 2),
         "roi_multiple": round(ev / setup_cost_usd, 2) if setup_cost_usd > 0 else 0.0,
         "breakeven_month": breakeven,
+        "graduated_month": graduated_month,
         "projection": rows,
     }
 
@@ -520,6 +578,8 @@ def qualifies(keyword: str, *, volume: float, cpc: float, min_volume: float, min
         return False, "not 2-3 words"
     if words[-1] not in UTILITY_MODIFIERS:
         return False, "utility modifier must be the last word"
+    if any(word in UTILITY_MODIFIERS for word in words[:-1]):
+        return False, "utility modifier may only appear once, at the end"
     if any(word in STOPWORDS for word in words):
         return False, "stopword phrasing"
     if any(word in BRAND_TOKENS for word in words):
@@ -1024,6 +1084,9 @@ class Candidate:
     wayback_spam: list[str] = field(default_factory=list)
     wayback_status: str = ""
     monetization: str = ""
+    vertical: str = "general"
+    graduation_rpm: float = 0.0
+    graduated_month: int | None = None
     rpm_usd: float = 0.0
     ctr: float = 0.0
     monthly_clicks: float = 0.0
@@ -1054,6 +1117,14 @@ def score_candidate(
     setup_cost = args.build_hours * args.hourly_rate + candidate.domain_price_usd
     candidate.effective_volume = candidate.volume if candidate.phrase_exact else round(candidate.volume * 0.2, 1)
     tier = monetization_for(candidate.cpc, candidate.keyword)
+    candidate.vertical = vertical_for(candidate.keyword)
+    graduation_rpm = 0.0
+    if tier == "adsterra":
+        graduation_rpm = (
+            args.graduation_rpm
+            if args.graduation_rpm is not None
+            else GRADUATION_RPM[candidate.vertical]
+        )
     lag = args.lag_months
     common = dict(
         volume=candidate.effective_volume or candidate.volume,
@@ -1072,11 +1143,16 @@ def score_candidate(
         tier=tier,
         lag_months=lag,
         unit_converter=candidate.unit_converter,
+        graduation_rpm=graduation_rpm,
+        graduation_sessions=args.graduation_sessions,
+        graduation_min_month=args.graduation_month,
     )
     base = evaluate(**common)
     low = evaluate(**common, ctr_scale=0.6, rpm_scale=0.6)
     high = evaluate(**common, ctr_scale=1.3, rpm_scale=1.4)
     candidate.monetization = base["monetization"]
+    candidate.graduation_rpm = graduation_rpm
+    candidate.graduated_month = base["graduated_month"]
     candidate.rpm_usd = base["rpm_usd"]
     candidate.ctr = base["ctr"]
     candidate.monthly_clicks = base["monthly_clicks"]
@@ -1326,7 +1402,8 @@ def print_plan(seeds: list[str], args: argparse.Namespace) -> None:
         print("Authority: 3 bulk Backlinks calls (~$0.07) | Wayback: free")
     print(
         f"Model: base CTR {args.base_ctr or BASE_CTR:.0%}, p_fail {args.p_fail or P_FAIL:.0%}, "
-        f"RPM tiers {RPM_TIERS}, monetization lag {args.lag_months} months"
+        f"RPM tiers {RPM_TIERS}, graduation >= {args.graduation_sessions} clicks at month "
+        f"{args.graduation_month}, lag {args.lag_months} months"
     )
 
 
@@ -1367,9 +1444,14 @@ def print_projection(candidate: Candidate, args: argparse.Namespace) -> None:
                 f"{int(row['month']):>5} {row['clicks']:>8.0f} {row['revenue_usd']:>9.2f} "
                 f"{row['net_usd']:>9.2f} {row['cumulative_net_usd']:>10.2f}"
             )
+    graduation = (
+        f", graduated month {candidate.graduated_month} at ${candidate.graduation_rpm:.0f} RPM"
+        if candidate.graduated_month
+        else ""
+    )
     print(
         f"Steady: {result['monthly_clicks']:.0f} clicks/mo, ${result['monthly_revenue_usd']:.0f}/mo, "
-        f"breakeven month {result['breakeven_month']}"
+        f"breakeven month {result['breakeven_month']}{graduation}"
     )
 
 
@@ -1389,7 +1471,9 @@ def write_outputs(candidates: list[Candidate], args: argparse.Namespace) -> tupl
         json.dumps(
             {
                 "generated_at": datetime.now(UTC).isoformat(),
-                "model": "domain-level v1.3",
+                "model": "domain-level v1.4",
+                "tag": args.tag,
+                "core_update": "December 2026 core update window",
                 "candidates": [asdict(candidate) for candidate in candidates],
             },
             indent=2,
@@ -1402,6 +1486,8 @@ def write_outputs(candidates: list[Candidate], args: argparse.Namespace) -> tupl
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Domain-level EV for exact-match utility domains.")
     parser.add_argument("--seeds", default="")
+    parser.add_argument("--lane", choices=("display", "b2b", "mixed"), default="display")
+    parser.add_argument("--tag", default="")
     parser.add_argument("--limit", type=int, default=500)
     parser.add_argument("--exact", action="store_true")
     parser.add_argument("--min-volume", type=float, default=300.0)
@@ -1424,7 +1510,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--base-ctr", type=float, default=None)
     parser.add_argument("--p-fail", type=float, default=None)
     parser.add_argument("--rpm-affiliate", type=float, default=None)
-    parser.add_argument("--rpm-home-garden", type=float, default=None)
+    parser.add_argument("--graduation-rpm", type=float, default=None)
+    parser.add_argument("--graduation-sessions", type=int, default=GRADUATION_SESSIONS)
+    parser.add_argument("--graduation-month", type=int, default=GRADUATION_MIN_MONTH)
     parser.add_argument("--rpm-adsterra", type=float, default=None)
     parser.add_argument("--min-weak-score", type=float, default=MIN_WEAK_SCORE)
     parser.add_argument("--min-roi", type=float, default=1.0)
@@ -1438,6 +1526,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def seeds_from(args: argparse.Namespace) -> list[str]:
     if args.seeds.strip():
         return [seed.strip() for seed in args.seeds.split(",") if seed.strip()]
+    if args.lane == "b2b":
+        return list(B2B_SEEDS)
+    if args.lane == "mixed":
+        return list(DEFAULT_SEEDS) + list(B2B_SEEDS)
     return list(DEFAULT_SEEDS)
 
 
@@ -1446,8 +1538,7 @@ def main(argv: list[str] | None = None) -> int:
     calibration = load_calibration(args.calibration)
     rpm_tiers = {**RPM_TIERS, **(calibration.get("rpm_tiers") or {})}
     rpm_tiers["affiliate_b2b"] = args.rpm_affiliate or rpm_tiers["affiliate_b2b"]
-    rpm_tiers["adsterra_home_garden"] = args.rpm_home_garden or rpm_tiers["adsterra_home_garden"]
-    rpm_tiers["adsterra_generic"] = args.rpm_adsterra or rpm_tiers["adsterra_generic"]
+    rpm_tiers["adsterra"] = args.rpm_adsterra or rpm_tiers["adsterra"]
     args.base_ctr = args.base_ctr if args.base_ctr is not None else float(calibration.get("base_ctr", BASE_CTR))
     args.p_fail = args.p_fail if args.p_fail is not None else float(calibration.get("p_fail", P_FAIL))
     seeds = seeds_from(args)

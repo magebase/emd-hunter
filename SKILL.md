@@ -3,26 +3,29 @@ name: emd-hunter
 description: >-
   Hunt exact-match utility domains that can actually rank and earn, using
   domain-level SERP weakness (root-domain authority of the top 10), realistic
-  Adsterra CTR/RPM assumptions, SERP-overlap clustering, and registrar/wayback
-  vetting. Use when asked which micro-tool/utility domain to build or buy, to
-  find available keyword domains (calculator/converter/generator/formatter/
-  checker), to score domain opportunities by risk-adjusted EV, or to sanity-check
-  a domain idea before spending money. Buy-and-hold is rejected by design: the
-  output is one build decision, not a domain portfolio.
+  Adsterra economics with a premium-network graduation ramp, SERP-overlap
+  clustering, and registrar/wayback vetting. Use when asked which micro-tool/
+  utility domain to build or buy, to find available keyword domains (calculator/
+  converter/generator/formatter/checker), to score domain opportunities by
+  risk-adjusted EV, or to sanity-check a domain idea before spending money.
+  Buy-and-hold is rejected by design: the output is one build decision, not a
+  domain portfolio.
 ---
 
 # emd-hunter: domains that can rank, not domains that look easy
 
-**Thesis:** buying and holding EMDs is a losing trade. Using search data to find an available EMD and shipping a single-purpose tool on it is only profitable when the top 10 is *actually* beatable, the query has the right intent, and the monetization matches what the fleet actually runs (**Adsterra**). This skill outputs one decision per run: `BUILD`, `WATCH`, or `SKIP`. Registration is never called.
+**Thesis:** buying and holding EMDs is a losing trade. Using search data to find an available EMD and shipping a single-purpose tool on it is only profitable when the top 10 is *actually* beatable, the query has the right intent, and the monetization reflects what the fleet runs (**Adsterra**, then a premium network only after traffic qualifies). This skill outputs one decision per run: `BUILD`, `WATCH`, `PROBE`, or `SKIP`. Registration is never called.
 
 ## What the model refuses to believe
 
-| Trap | Why it is wrong | v1.3 |
+| Trap | Why it is wrong | v1.4 |
 |---|---|---|
 | DataForSEO `KD 0` | A thin page can sit on a DR 85 domain (ADP, Forbes) | Root-domain authority for every top-10 result; 8+ giants = SKIP |
 | 22% CTR (rank 1-3) | Paid blocks + AI Overviews push organic down | 6% blended baseline with crowding haircuts |
-| Flat `$45` RPM | Adsterra pays a few dollars, not finance-network rates | Adsterra tiers: Home & Garden $5 / generic $2.5; affiliate $35 only with buyer intent |
-| High CPC = affiliate | Employees checking paychecks do not buy payroll SaaS | Buyer-intent token required for the affiliate tier |
+| Flat `$45` RPM | Adsterra pays a few dollars, not finance-network rates | One Adsterra tier: **$3.00** US banner/native; $2.50–$3.50 is the realistic band |
+| Adsterra pays a topic premium | Its auction is GEO/device/format/CPA driven, not contextual | No Home & Garden RPM split. H&G framing is for affiliate links and **post-graduation** RPMs only |
+| Graduation never happens | Winning sites leave Adsterra at 5,000 Tier-1 sessions | Latch to **$10 H&G / $6 general** once month ≥ 4 and clicks ≥ 5,000 |
+| High CPC = affiliate | Employees checking paychecks do not buy payroll SaaS | Buyer-intent token required for the `$35` tier |
 | `p_fail` = 15% | Most new EMDs never crack page 1 | 65%, with a 36-month ramp |
 | Google answers it itself | Answer boxes and the built-in unit converter take the click | `answer_box` ×0.4, `unit_converter` ×0.3 CTR, both penalized in the weak score |
 | Summing bucketed volume | Close variants share one Google Ads bucket | Same-volume variants dedupe; SERP-overlap clusters count the bucket max |
@@ -34,11 +37,12 @@ description: >-
 ## Run it
 
 ```bash
-python3 scripts/emd_hunter.py --dry-run            # plan + cost, no network
-python3 scripts/emd_hunter.py --debug-serp         # + raw top-10 evidence
-python3 scripts/emd_hunter.py --cheap-pass         # availability/pricing only
-python3 scripts/emd_hunter.py --probe              # label a $11 calibration experiment PROBE, not BUILD
-python3 scripts/emd_hunter.py --seeds "sod calculator,roof pitch calculator" --max-serp 5
+python3 scripts/emd_hunter.py --dry-run                 # plan + cost, no network
+python3 scripts/emd_hunter.py --debug-serp              # + raw top-10 evidence
+python3 scripts/emd_hunter.py --cheap-pass              # availability/pricing only
+python3 scripts/emd_hunter.py --probe --tag "dec-2026-core"   # label a $11 data probe
+python3 scripts/emd_hunter.py --lane b2b --probe        # buyer-intent seeds, $35 affiliate tier
+python3 scripts/emd_hunter.py --seeds "roof pitch calculator" --max-serp 5
 ```
 
 Credentials:
@@ -48,7 +52,7 @@ Credentials:
 
 **Fallback rule:** RDAP is used only when the API fails (missing token, 403, network). A definitive `registrable: false` — including `reason: domain_premium` or `domain_unavailable` — is final. A successful answer that omits a domain means `unsupported`, not "try RDAP".
 
-Output: `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}`.
+Output: `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}`. The JSON carries `generated_at`, `tag` and a note for the December 2026 core-update window; use `--tag` on every run and mirror it as a GSC annotation.
 
 ## Pipeline (two-stage, cheap first)
 
@@ -62,7 +66,7 @@ Output: `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}`.
 | 6 | SERP top-10 for available only (advanced endpoint) | $0.002 each | — |
 | 7 | Authority: 3 bulk Backlinks calls for every organic root domain | ~$0.07 | 8+ giants = SKIP |
 | 8 | Wayback CDX spam check | free | spam = SKIP |
-| 9 | Core-noun/phrase check, SERP-overlap clustering, EV | free | BUILD/WATCH/SKIP |
+| 9 | Core-noun/phrase check, SERP-overlap clustering, EV | free | BUILD/WATCH/PROBE/SKIP |
 
 `--cheap-pass` stops after stage 5.
 
@@ -73,22 +77,34 @@ CTR   = 0.06 × (0.60 if AI Overview) × (0.70 if 3+ paid blocks)
              × (0.40 if answer_box)   × (0.30 if Google unit converter)
              × (0.85 if TLD != .com)
 
-RPM   = 35   affiliate_b2b          CPC >= $8 AND buyer-intent token
-      | 5    adsterra_home_garden   home/garden/renovation vocabulary
-      | 2.5  adsterra_generic       everything else
+RPM   = 35   affiliate_b2b   CPC >= $8 AND buyer-intent token
+      | 3    adsterra        everyone else (US banner/native band $2.50-3.50)
+
+graduation: once month >= 4 AND clicks >= 5,000, latch to
+            10 Home & Garden / 6 general (Journey by Mediavine tier)
 
 ramp   = months 1-3 5% | 4-6 30% | 7-12 75% | 13-36 100%
 lag    = 0 by default; `--lag-months N` models a delayed launch
 EV     = (1 - 0.65) × (gross_36m - opex_36m) - setup_cost
 ```
 
-`--probe` never turns a bad domain into a BUILD: it only labels a cheap, gate-passing domain as a calibration experiment when the model EV is negative.
+Clicks are used as a sessions proxy: a single-purpose tool page is usually one session per organic click.
 
-Adsterra has no editorial review wall, so the old AdSense approval lag is gone. The editorial layer is still mandatory — for rankings and trust, not ad approval.
+**Why graduation is modeled.** Adsterra cannot pay a contextual premium; its auction prices GEO, device, format and advertiser CPA. The premium-RPM upside arrives only after qualifying for a network with session/age floors:
 
-Buyer-intent tokens: `employer business agency company commercial wholesale bulk contractor freelance invoice pricing cost quote hire roi profit`. `tx paycheck calculator` therefore lands in generic Adsterra, not affiliate.
+| Network | Floor (as of late 2026) | Notes |
+|---|---|---|
+| Journey by Mediavine | 5,000 Tier-1 sessions/mo, domain ≥ 4 months, GA4 connected | contextual $10+ Home & Garden RPMs |
+| Raptive | 25,000 monthly pageviews, US-heavy | lowered from 100k |
+| Full Mediavine | $5,000/year ad revenue | replaced the old 50k-session bar |
 
-Home & Garden is the one vertical where Adsterra pays materially more. `square footage converter` should be framed as flooring, tile, drywall, paint, sod and mulch presets (with a waste factor), not abstract math — presets change the ad context and open Home Depot / Lowe's / Amazon affiliate links.
+Verify every threshold at application time; networks change terms.
+
+**Graduation has a volume floor.** At 6% CTR, 5,000 clicks needs ~83,000 monthly searches (139,000 with an AI Overview). A 20–60k state EMD never graduates and stays on $3 Adsterra, which is why those rows model negative. Target tools with >100k volume if the graduation ramp is the thesis.
+
+`--probe` never turns a bad domain into a BUILD: it only labels a gate-passing domain with negative model EV as a calibration experiment. `--lane b2b` swaps the display seeds for buyer-intent seeds; `--lane mixed` combines them.
+
+Buyer-intent tokens: `employer business agency company commercial wholesale bulk contractor freelance invoice pricing cost quote hire roi profit ecommerce merchant seller freight logistics warehouse b2b store`. `tx paycheck calculator` therefore stays on Adsterra; `employer payroll cost calculator` can reach affiliate.
 
 Weak-spot score (0–100), computed from root-domain authority of the actual top 10:
 
@@ -111,7 +127,7 @@ KD is fetched for reference but **never decides anything**.
 
 - `SKIP` — domain taken/unknown/premium/unsupported/over budget, Wayback spam hit, core noun missing from 2 of the top 3, 8+ giants, EV ≤ 0, or ROI < 1× (`--min-roi`).
 - `WATCH` — positive EV but no SERP evidence or weak score < 45.
-- `PROBE` — only with `--probe`: passes domain/spam/synonym/giant/weak gates but EV < 0 or ROI < 1×. This is a deliberate $11 data-buying experiment; its value is measured CTR/RPM, not modeled profit.
+- `PROBE` — only with `--probe`: passes domain/spam/synonym/giant/weak gates but EV < 0 or ROI < 1×. A deliberate $11 data-buying experiment; its value is measured CTR/RPM, not modeled profit.
 - `BUILD` — registrable standard domain, no spam history, core noun confirmed, fewer than 8 giants, weak score ≥ 45, EV > 0.
 
 Cluster rule: two keywords sharing **4+ top-10 publisher domains** are one opportunity. Cluster volume is the bucket maximum, never the sum; non-representative rows are marked `SKIP — same SERP cluster as …`.
@@ -119,7 +135,7 @@ Cluster rule: two keywords sharing **4+ top-10 publisher domains** are one oppor
 ## Hard rules
 
 1. **One domain per validated build.** Multiple BUILD rows are variants of one opportunity until proven otherwise.
-2. **Intent picks the monetization.** A consumer query is display-capped even when CPC is $25. Affiliate only with buyer intent.
+2. **Intent picks the monetization.** Display queries are Adsterra; the affiliate tier needs buyer intent, not just a high CPC.
 3. **Registrar price is not optional.** Both `registration_cost` and `renewal_cost`; a premium domain at $2,500 kills the EV.
 4. **Wayback or no BUILD.** A previously spammed domain inherits the penalty.
 5. **`.com` first.** Non-commercial TLDs take a 15% CTR haircut.
@@ -129,8 +145,12 @@ Cluster rule: two keywords sharing **4+ top-10 publisher domains** are one oppor
 9. **Launch lean.** One excellent interactive tool + 5–10 genuinely distinct guides. Do not publish 50–200 programmatic sub-pages on a brand-new domain; the weakest link drags the whole site. Expand only after GSC shows real impressions and clicks, and pass the row-uniqueness test: strip the entity name from two siblings — if no unique formula, table or constant remains, merge them.
 10. **Month-6 kill switch.** Below 500 monthly GSC impressions at month 6 with no upward slope → disable auto-renew in Cloudflare and move on. When one domain gains traction, spend the next 10 hours on *that* domain, not on domain #5.
 11. **Computation above the fold.** Render a working tool (with a realistic SSR worked example) at the top of the viewport; never bury it under an intro. All interaction client-side, zero network round-trips.
-12. **Distribution is part of the build.** IndexNow on deploy, an embeddable iframe with attribution, and URL-encoded inputs with a copy-link result.
-13. **No fabricated precision.** EV is a range and a modeled number, not measured revenue. A single SERP snapshot moves the weak score ±10; re-run before paying.
+12. **Monetize the artifact, not just the pageview.** Free unlimited calculations, then a $3–5 branded PDF estimate / material shopping list, plus dynamic material-quantity affiliate links. One 0.5% export conversion beats Adsterra on the same traffic.
+13. **Install GA4 on day 1.** The 5,000-session/4-month graduation needs verified history; GA4 also feeds `calibrate.py`.
+14. **Machine-readable for AI search.** `WebApplication` JSON-LD (`applicationCategory: UtilitiesApplication`, `offers.price: "0"`) and a pre-calculated HTML reference table below the tool.
+15. **Protect CWV.** Vanilla JS for the tool, ad scripts deferred to idle/first interaction, every ad slot wrapped in a fixed `min-height` box. Adsterra layouts are a CLS risk.
+16. **Tag core-update runs.** `--tag "dec-2026-core"` and annotate GSC; do not mistake update churn for a broken rule. Prefer long, specific guide questions over dictionary definitions.
+17. **No fabricated precision.** EV is a range and a modeled number, not measured revenue. A single SERP snapshot moves the weak score ±10 and can add/remove an AI Overview; re-run before paying.
 
 ## Calibration (60–90 days)
 
@@ -141,10 +161,14 @@ python3 scripts/calibrate.py --csv actuals.csv
 CSV columns: `domain,impressions,clicks,revenue_usd,months_since_launch,monetization`.
 Writes `~/.seo_fleet/emd_hunter/calibration.json` with measured `base_ctr`, `p_fail` (share of mature domains under 10 clicks/mo) and per-tier RPM. The hunter loads it automatically; CLI flags still win.
 
+## Roadmap (not built)
+
+Aged-domain lane: scan registrar closeouts ($15–50) for Wayback-clean domains with 1+ year of age and a few natural referring domains, to skip the trust delay and the 4-month graduation floor. Build only after the first probe validates the pipeline.
+
 ## Tests
 
 ```bash
 python3 -m pytest tests -q
 ```
 
-Covers CTR haircuts (including Google's unit converter), intent-aware Adsterra tiers, ramp, lag, risk-adjusted EV, renewal-cost opex, giant rejection, indie bonus, synonym detection, stale/bloated titles, beatable BUILD, SERP-overlap clustering, bucket volume, Wayback spam, RDAP fail-closed, Cloudflare registrability/tier/reason/price, the no-RDAP-after-definitive-answer rule, token preference, seasonality, programmatic flags, calibration, and the vendored DataForSEO client contract. All offline.
+Covers CTR haircuts (including Google's unit converter), the single Adsterra tier, buyer intent, graduation latch, affiliate exemption, ramp, lag, risk-adjusted EV, renewal-cost opex, giant rejection, indie bonus, synonym detection, stale/bloated titles, beatable BUILD, SERP-overlap clustering, bucket volume, Wayback spam, RDAP fail-closed, Cloudflare registrability/tier/reason/price, the no-RDAP-after-definitive-answer rule, token preference, seasonality, programmatic flags, calibration, and the vendored DataForSEO client contract. All offline.

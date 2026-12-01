@@ -80,14 +80,14 @@ def test_ctr_haircuts_stack_and_tld_penalty_applies():
 
 
 def test_monetization_tiers_follow_cpc_and_buyer_intent():
-    assert monetization_for(0.4, "json formatter") == "adsterra_generic"
-    assert monetization_for(2.0, "pdf converter") == "adsterra_generic"
-    # Home & Garden is the one vertical Adsterra pays more for; framing matters.
-    assert monetization_for(2.0, "sod calculator") == "adsterra_home_garden"
-    assert monetization_for(5.89, "square footage converter") == "adsterra_home_garden"
-    assert monetization_for(2.0, "square root calculator") == "adsterra_generic"
+    assert monetization_for(0.4, "json formatter") == "adsterra"
+    assert monetization_for(2.0, "pdf converter") == "adsterra"
+    # Adsterra does not pay a topic premium; only the graduation RPM is contextual.
+    assert monetization_for(2.0, "sod calculator") == "adsterra"
+    assert hunter.vertical_for("square footage converter") == "home_garden"
+    assert hunter.vertical_for("square root calculator") == "general"
     # A consumer checking their paycheck is not a B2B buyer, whatever the CPC.
-    assert monetization_for(10.94, "tx paycheck calculator") == "adsterra_generic"
+    assert monetization_for(10.94, "tx paycheck calculator") == "adsterra"
     assert monetization_for(10.94, "employer payroll cost calculator") == "affiliate_b2b"
 
 
@@ -458,6 +458,7 @@ def test_qualifies_rejects_brands_long_slugs_and_noise_phrasing():
     assert not qualifies("calculator lender", volume=5000, cpc=1, min_volume=300, min_cpc=0.2)[0]
     assert not qualifies("loan calculator and", volume=5000, cpc=1, min_volume=300, min_cpc=0.2)[0]
     assert not qualifies("calculator for investing", volume=5000, cpc=1, min_volume=300, min_cpc=0.2)[0]
+    assert not qualifies("calculator loan calculator", volume=673_000, cpc=3.16, min_volume=300, min_cpc=0.2)[0]
 
 
 def test_cluster_key_collapses_state_and_pay_variants():
@@ -498,20 +499,20 @@ def test_calibration_script_measures_ctr_fail_rate_and_rpm():
             "clicks": "500",
             "revenue_usd": "15",
             "months_since_launch": "6",
-            "monetization": "adsterra_generic",
+            "monetization": "adsterra",
         },
         {
             "impressions": "2000",
             "clicks": "0",
             "revenue_usd": "0",
             "months_since_launch": "7",
-            "monetization": "adsterra_generic",
+            "monetization": "adsterra",
         },
     ]
     result = module.calibrate(rows)
     assert result["base_ctr"] == pytest.approx(0.0417)
     assert result["p_fail"] == pytest.approx(0.5)
-    assert result["rpm_tiers"]["adsterra_generic"] == pytest.approx(30.0)
+    assert result["rpm_tiers"]["adsterra"] == pytest.approx(30.0)
 
 
 def test_bucket_dedupe_keeps_cleanest_phrasing_per_volume():
@@ -531,14 +532,15 @@ def test_root_domain_handles_subdomains_and_two_part_suffixes():
 
 
 def test_marginal_roi_is_skipped_even_when_ev_is_positive():
-    candidate = make_candidate(volume=460_000, cpc=3.0)
+    candidate = make_candidate(volume=300_000, cpc=3.0)
     candidate.top_domain_list = [f"small{i}.com" for i in range(10)]
     candidate.top_titles = ["unrelated title"] * 10
     candidate.unoptimized_flags = [True] * 10
     candidate.title_match_rate = 0.0
     authority = {f"small{i}.com": {"dr": 10.0, "rd": 20.0} for i in range(10)}
     apply_authority(candidate, authority)
-    hunter.score_candidate(candidate, parse_args([]), base_ctr=0.06, p_fail=0.65, rpm_tiers=hunter.RPM_TIERS)
+    hunter.score_candidate(candidate, parse_args(["--graduation-rpm", "0"]), base_ctr=0.06, p_fail=0.65,
+                           rpm_tiers=hunter.RPM_TIERS)
     assert candidate.ev_usd > 0
     assert candidate.roi_multiple < 1.0
     assert candidate.decision == "SKIP"
@@ -668,3 +670,48 @@ def test_probe_labels_a_negative_ev_calibration_experiment():
                            rpm_tiers=hunter.RPM_TIERS)
     assert probe.decision == "PROBE"
     assert "calibration probe" in probe.reason
+
+
+def test_graduation_latches_when_clicks_cross_five_thousand():
+    result = evaluate(
+        volume=201_000,
+        cpc=5.89,
+        aio=False,
+        paid_count=0,
+        answer_box=False,
+        tld=".com",
+        domain_annual_usd=11.0,
+        setup_cost_usd=371.0,
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+        keyword="square footage converter",
+        tier="adsterra",
+        graduation_rpm=10.0,
+    )
+    assert result["graduated_month"] == 7
+    assert result["projection"][3]["rpm_usd"] == 3.0
+    assert result["projection"][6]["rpm_usd"] == 10.0
+    # Latch: a later month below the threshold keeps the graduated RPM.
+    assert result["projection"][7]["rpm_usd"] == 10.0
+
+
+def test_affiliate_tier_does_not_model_graduation():
+    result = evaluate(
+        volume=100_000,
+        cpc=11.0,
+        aio=False,
+        paid_count=0,
+        answer_box=False,
+        tld=".com",
+        domain_annual_usd=11.0,
+        setup_cost_usd=371.0,
+        base_ctr=0.06,
+        p_fail=0.65,
+        rpm_tiers=hunter.RPM_TIERS,
+        keyword="employer payroll cost calculator",
+        tier="affiliate_b2b",
+        graduation_rpm=10.0,
+    )
+    assert result["graduated_month"] is None
+    assert result["rpm_usd"] == 35.0
