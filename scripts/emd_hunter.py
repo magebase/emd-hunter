@@ -947,6 +947,43 @@ def assign_domains(
     ]
 
 
+def dns_has_ns(domain: str, *, opener: Callable[..., Any] = urllib.request.urlopen, timeout: float = 8.0) -> bool:
+    """True when a domain has NS records (registered). Free, fast prefilter.
+
+    Cloudflare DoH JSON: Status 0 + NS answers means registered. On any error
+    return False so RDAP still confirms; a false negative only costs one RDAP
+    call, never a wrong purchase.
+    """
+    request = urllib.request.Request(
+        f"https://cloudflare-dns.com/dns-query?name={domain}&type=NS",
+        headers={"Accept": "application/dns-json", "User-Agent": "saas-factory-emd-hunter/3.0"},
+    )
+    try:
+        with opener(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace"))
+    except Exception:
+        return False
+    return payload.get("Status") == 0 and bool(payload.get("Answer"))
+
+
+def prefilter_unregistered(
+    domains: list[str], *, workers: int = 10, opener: Callable[..., Any] = urllib.request.urlopen
+) -> list[str]:
+    """Return domains with no NS records, before any RDAP/Cloudflare call."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    unique = list(dict.fromkeys(domain.lower() for domain in domains if domain))
+    if not unique:
+        return []
+
+    def check(domain: str) -> tuple[str, bool]:
+        return domain, dns_has_ns(domain, opener=opener)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(check, unique))
+    return [domain for domain, registered in results if not registered]
+
+
 def wayback_check(
     domain: str, *, opener: Callable[..., Any] = urllib.request.urlopen, timeout: float = 12.0
 ) -> dict[str, Any]:
@@ -1655,6 +1692,7 @@ def print_plan(seeds: list[str], args: argparse.Namespace) -> None:
         and (os.environ.get("CLOUDFLARE_REGISTRAR_ACCOUNT_ID") or os.environ.get("CLOUDFLARE_ACCOUNT_ID"))
     )
     print(f"Registrar: {'Cloudflare Registrar check (free)' if cf_ready else 'RDAP (free) + price estimate'}")
+    print(f"DNS prefilter: up to {args.max_check} names x TLDs, free (Cloudflare DoH)")
     if args.cheap_pass:
         print("Cheap pass: stop after availability/pricing (no SERP, no authority, no EV).")
     else:
@@ -1801,6 +1839,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--owned-ctr-mult", type=float, default=1.3)
     parser.add_argument("--exit-multiple", type=float, default=0.0, help="resale multiple of final monthly revenue")
     parser.add_argument("--max-domains", type=int, default=25)
+    parser.add_argument("--max-check", type=int, default=80, help="domain names to screen for availability")
+    parser.add_argument("--no-dns-prefilter", dest="dns_prefilter", action="store_false")
     parser.add_argument("--max-serp", type=int, default=10)
     parser.add_argument("--serp-mode", choices=("live", "queue", "off"), default="live")
     parser.add_argument("--serp-wait", type=int, default=300)
@@ -1878,16 +1918,28 @@ def main(argv: list[str] | None = None) -> int:
     if not candidates:
         return 1
 
-    candidates = apply_clickstream(client, candidates, args)
-    if not candidates:
-        print("Clickstream: no candidate survived the real-volume floor. Do not buy a domain.", flush=True)
-        write_outputs(candidates, args, finalists=[])
-        return 1
-    print(f"Clickstream: {len(candidates)} finalists above {args.min_volume:.0f}/mo", flush=True)
-    candidates.sort(key=lambda candidate: candidate.volume * max(candidate.cpc, 0.3), reverse=True)
     tld_list = [t if t.startswith(".") else f".{t}" for t in args.tlds.split(",") if t.strip()]
-    wanted = candidates[: args.max_domains]
-    offers = assign_domains(wanted, tld_list, max_price=args.max_price)
+    candidates.sort(key=lambda candidate: candidate.volume * max(candidate.cpc, 0.3), reverse=True)
+    check_pool = candidates[: args.max_check]
+    if args.dns_prefilter:
+        names = [f"{candidate.slug}{tld}" for candidate in check_pool for tld in tld_list]
+        free = set(prefilter_unregistered(names))
+        before_dns = len(check_pool)
+        check_pool = [
+            candidate
+            for candidate in check_pool
+            if any(f"{candidate.slug}{tld}" in free for tld in tld_list)
+        ]
+        print(
+            f"DNS: {len(check_pool)}/{before_dns} keywords have an unregistered name ({len(names)} checked)",
+            flush=True,
+        )
+    if not check_pool:
+        print("DNS: every checked name is registered. Increase --max-check or add long-tail seeds.", flush=True)
+        write_outputs([], args, finalists=[])
+        return 1
+
+    offers = assign_domains(check_pool, tld_list, max_price=args.max_price)
     if offers and not any(offer["price_source"] == "cloudflare" for offer in offers):
         cf_configured = bool(
             (os.environ.get("CLOUDFLARE_REGISTRAR_API_TOKEN") or os.environ.get("CLOUDFLARE_API_TOKEN"))
@@ -1895,7 +1947,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if cf_configured:
             print("Cloudflare Registrar check refused (token lacks Registrar scope); prices are estimates.", flush=True)
-    for candidate, found in zip(wanted, offers, strict=True):
+    for candidate, found in zip(check_pool, offers, strict=True):
         candidate.domain = found["domain"]
         candidate.domain_status = found["status"]
         candidate.domain_reason = found["reason"]
@@ -1904,24 +1956,25 @@ def main(argv: list[str] | None = None) -> int:
         candidate.domain_renewal_usd = found["renewal"]
         candidate.price_source = found["price_source"]
         candidate.premium = found["premium"]
-    pool = candidates[: args.max_domains]
-    available = [candidate for candidate in pool if candidate.domain_status == "available"]
+    registrar_pool = check_pool
+    available = [candidate for candidate in registrar_pool if candidate.domain_status == "available"]
     # An owned hub does not need the EMD, so keep taken/premium rows for the
     # owned-vs-EMD comparison instead of dropping them at the registrar gate.
-    candidates = pool if args.owned_domain else available
+    candidates = registrar_pool if args.owned_domain else available
     print(
         f"Registrar: {len(available)} available under ${args.max_price:.0f}"
         + (f"; {len(candidates)} scored for owned hub" if args.owned_domain else ""),
         flush=True,
     )
     if not candidates:
-        print("Registrar outcomes for the finalists:", flush=True)
-        for candidate, found in zip(wanted, offers, strict=True):
+        print("Registrar outcomes for the checked names:", flush=True)
+        for candidate in registrar_pool:
             print(
-                f"  {found['status']:<10} {candidate.keyword} -> {found['domain']} "
-                f"({found['reason'] or found['price_source']})",
+                f"  {candidate.domain_status:<10} {candidate.keyword} -> {candidate.domain} "
+                f"({candidate.domain_reason or candidate.price_source})",
                 flush=True,
             )
+    wanted = registrar_pool
 
     if args.cheap_pass:
         for candidate in candidates:
@@ -1930,6 +1983,15 @@ def main(argv: list[str] | None = None) -> int:
         print_table(candidates, args.top)
         write_outputs(candidates, args, finalists=wanted)
         return 0
+
+    candidates = apply_clickstream(client, candidates, args)
+    if not candidates:
+        print("Clickstream: no candidate survived the real-volume floor. Do not buy a domain.", flush=True)
+        write_outputs([], args, finalists=wanted)
+        return 1
+    print(f"Clickstream: {len(candidates)} finalists above {args.min_volume:.0f}/mo", flush=True)
+    candidates.sort(key=lambda candidate: candidate.volume * max(candidate.cpc, 0.3), reverse=True)
+    candidates = candidates[: args.max_domains]
 
     attach_serp(client, candidates[: args.max_serp], args)
     with_serp = [candidate for candidate in candidates if candidate.serp_evidence]

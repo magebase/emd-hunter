@@ -906,3 +906,28 @@ def test_owned_hub_flips_a_taken_emd_to_build_owned():
 
 def test_build_owned_is_a_build_decision():
     assert "BUILD-OWNED" in hunter.BUILD_DECISIONS
+
+
+class _FakeDNSResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def read(self):
+        return json.dumps(self._payload).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def test_dns_prefilter_detects_registered_names():
+    def opener(request, timeout=8):
+        if "registered.com" in request.full_url:
+            return _FakeDNSResponse({"Status": 0, "Answer": [{"type": 2, "data": "ns1.example."}]})
+        return _FakeDNSResponse({"Status": 3})
+
+    assert hunter.dns_has_ns("registered.com", opener=opener) is True
+    assert hunter.dns_has_ns("free.com", opener=opener) is False
+    assert hunter.prefilter_unregistered(["registered.com", "free.com"], opener=opener) == ["free.com"]

@@ -61,6 +61,8 @@ forum top-3: +5 weak score
 year in keyword: SKIP
 ```
 
+Availability comes before clickstream spend: a free DNS NS prefilter screens up to `--max-check` names, RDAP/Cloudflare confirms the survivors, and only available names are priced with clickstream. `--cheap-pass` stops after this stage.
+
 Google Ads volume is not demand. `square footage converter` shows 201,000 in Google Ads and **183** in DataForSEO's clickstream panel (2026-12-01); the 201k is a synonym bucket. The hunter therefore runs a clickstream finalist gate (~$0.09/keyword, top `--clickstream-top` with up to `--clickstream-checks` attempts) before Registrar and SERP spend. A candidate whose clickstream volume is below the floor is skipped with the Google Ads bucket recorded. `--no-clickstream` is for dry model runs only; no unchecked bucket can reach BUILD.
 
 Adsterra's auction is GEO/device/format/CPA driven, so there is no Home & Garden premium on Adsterra itself. The contextual upside arrives only after qualifying for a premium network: Journey by Mediavine (5,000 Tier-1 sessions, 4-month domain, GA4), Raptive (25,000 pageviews), Full Mediavine ($5,000/year revenue). Verify thresholds at application time. Graduation also has a volume floor: at 6% CTR, 5,000 clicks needs ~83,000 monthly searches (139,000 with an AI Overview); smaller EMDs stay on $3 Adsterra.

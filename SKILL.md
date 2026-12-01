@@ -66,14 +66,15 @@ Output: `~/.seo_fleet/emd_hunter/emd_shortlist_<date>.{csv,json}`. The JSON carr
 | 2 | Local filter: 2–3 words, utility modifier last, no brand/stopword | free | ~75% rejected |
 | 3 | Exact-phrase volume batch | ~$0.075/1k | below-floor dropped |
 | 4 | Same-bucket dedupe (close variants) | free | one row per bucket |
-| 5 | **Clickstream finalist check** (top `--clickstream-top`, default 12) | ~$0.09 each | real query demand; bucket mismatch = SKIP |
+| 5 | **DNS NS prefilter** for up to `--max-check` names (default 80) | free | registered names dropped before RDAP/clickstream |
 | 6 | Cloudflare Registrar check (batch) | free | registrable, standard tier, ≤ `--max-price` |
-| 7 | SERP top-10 for available only (advanced endpoint) | $0.002 each | — |
-| 8 | Authority: 3 bulk Backlinks calls for every organic root domain | ~$0.07 | 8+ giants = SKIP |
-| 9 | Wayback CDX spam check | free | spam = SKIP |
-| 10 | Core-noun/phrase check, SERP-overlap clustering, EV | free | BUILD/WATCH/PROBE/SKIP |
+| 7 | **Clickstream finalist check on available names only** (top `--clickstream-top`) | ~$0.09 each | real demand; bucket mismatch = SKIP |
+| 8 | SERP top-10 for available only (advanced endpoint) | $0.002 each | — |
+| 9 | Authority: 3 bulk Backlinks calls for every organic root domain | ~$0.07 | 8+ giants = SKIP |
+| 10 | Wayback CDX spam check | free | spam = SKIP |
+| 11 | Core-noun/phrase check, SERP-overlap clustering, EV | free | BUILD/WATCH/PROBE/SKIP |
 
-`--cheap-pass` stops after stage 6. `--no-clickstream` is allowed only for a dry model run; an unchecked Google Ads bucket can never reach `BUILD`.
+`--cheap-pass` stops after availability (stage 6). Availability is checked before clickstream: spending $0.09 on a domain that is already registered is the most common waste in an EMD hunt. The DNS NS prefilter uses Cloudflare DoH (free, parallel); RDAP confirms the survivors. Increase `--max-check` for a wider buy list. `--no-clickstream` is allowed only for a dry model run; an unchecked Google Ads bucket can never reach `BUILD`.
 
 ## Model (defaults, all overridable)
 
