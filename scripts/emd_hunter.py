@@ -1124,6 +1124,7 @@ class Candidate:
     domain: str = ""
     tld: str = ""
     domain_status: str = "unchecked"
+    domain_reason: str = ""
     google_volume: float = 0.0
     volume_source: str = ""
     domain_price_usd: float = 0.0
@@ -1617,7 +1618,9 @@ def print_projection(candidate: Candidate, args: argparse.Namespace) -> None:
     )
 
 
-def write_outputs(candidates: list[Candidate], args: argparse.Namespace) -> tuple[Path, Path]:
+def write_outputs(
+    candidates: list[Candidate], args: argparse.Namespace, finalists: list[Candidate] | None = None
+) -> tuple[Path, Path]:
     out_dir = Path(os.path.expanduser(args.out))
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y-%m-%d")
@@ -1637,6 +1640,21 @@ def write_outputs(candidates: list[Candidate], args: argparse.Namespace) -> tupl
                 "tag": args.tag,
                 "core_update": "December 2026 core update window",
                 "candidates": [asdict(candidate) for candidate in candidates],
+                "finalists": [
+                    {
+                        "keyword": candidate.keyword,
+                        "volume": candidate.volume,
+                        "google_volume": candidate.google_volume,
+                        "cpc": candidate.cpc,
+                        "archetype": candidate.archetype,
+                        "decision": candidate.decision,
+                        "reason": candidate.reason,
+                        "domain": candidate.domain,
+                        "domain_status": candidate.domain_status,
+                        "domain_reason": candidate.domain_reason,
+                    }
+                    for candidate in (finalists or [])
+                ],
             },
             indent=2,
         ),
@@ -1738,7 +1756,7 @@ def main(argv: list[str] | None = None) -> int:
     candidates = apply_clickstream(client, candidates, args)
     if not candidates:
         print("Clickstream: no candidate survived the real-volume floor. Do not buy a domain.", flush=True)
-        write_outputs(candidates, args)
+        write_outputs(candidates, args, finalists=[])
         return 1
     print(f"Clickstream: {len(candidates)} finalists above {args.min_volume:.0f}/mo", flush=True)
     candidates.sort(key=lambda candidate: candidate.volume * max(candidate.cpc, 0.3), reverse=True)
@@ -1755,6 +1773,7 @@ def main(argv: list[str] | None = None) -> int:
     for candidate, found in zip(wanted, offers, strict=True):
         candidate.domain = found["domain"]
         candidate.domain_status = found["status"]
+        candidate.domain_reason = found["reason"]
         candidate.tld = found["tld"]
         candidate.domain_price_usd = found["price"]
         candidate.domain_renewal_usd = found["renewal"]
@@ -1776,7 +1795,7 @@ def main(argv: list[str] | None = None) -> int:
             candidate.decision, candidate.reason = "CANDIDATE", "cheap pass: SERP + authority not bought"
         candidates.sort(key=lambda candidate: candidate.volume * max(candidate.cpc, 0.3), reverse=True)
         print_table(candidates, args.top)
-        write_outputs(candidates, args)
+        write_outputs(candidates, args, finalists=wanted)
         return 0
 
     attach_serp(client, candidates[: args.max_serp], args)
@@ -1823,7 +1842,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\nDistribution: " + " | ".join(DISTRIBUTION_PLAYBOOK))
     else:
         print("\nNo BUILD-grade candidate. Do not buy a domain on this run.")
-    csv_path, json_path = write_outputs(candidates, args)
+    csv_path, json_path = write_outputs(candidates, args, finalists=wanted)
     print(f"\nWrote {csv_path}\nWrote {json_path}")
     return 0
 

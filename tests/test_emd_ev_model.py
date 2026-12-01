@@ -775,3 +775,17 @@ def test_directory_archetype_caps_monthly_lead_revenue():
     )
     assert result["monthly_revenue_usd"] == pytest.approx(900.0)
     assert result["projection"][0]["revenue_usd"] == pytest.approx(900.0)
+
+
+def test_write_outputs_records_unavailable_finalists(tmp_path):
+    candidate = make_candidate(keyword="invoice template", volume=4_800)
+    candidate.archetype = hunter.archetype_for(candidate.keyword)
+    candidate.domain = "invoicetemplate.com"
+    candidate.domain_status = "taken"
+    candidate.domain_reason = "domain_unavailable"
+    args = parse_args(["--out", str(tmp_path)])
+    _, json_path = hunter.write_outputs([], args, finalists=[candidate])
+    payload = json.loads(json_path.read_text())
+    assert payload["candidates"] == []
+    assert payload["finalists"][0]["domain_reason"] == "domain_unavailable"
+    assert payload["finalists"][0]["archetype"] == "document"
